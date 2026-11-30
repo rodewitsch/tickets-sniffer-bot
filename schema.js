@@ -58,6 +58,23 @@ export const watchItems = sqliteTable(
     // остальные позиции этого же чата не проверялись никогда (см.
     // healthyActiveWatchItems в lib/watch.js).
     failStreak: integer('fail_streak').default(0),
+    // ПОЧЕМУ позиция упала. Раньше ошибка жила только в `console.warn`
+    // (см. itemFailed в lib/checker-log.js), а в отчёт и AI-разбор уходило одно
+    // число `failed`: «19 ошибок за сутки» нельзя было разложить ни по фазе
+    // (поиск / страница события / отправка в Telegram), ни по тексту, ни по
+    // конкретной позиции. failStreak к этому негоден: он сбрасывается первым
+    // успехом, поэтому «разовые» сбои по разным адресам давали failed=19 при
+    // пустом failingItems.
+    //   failPhase — тег фазы на момент падения (search.afisha, notify, …);
+    //   failError — короткий текст последней ошибки (обрезан в lib/watch.js);
+    //   failCount — сколько падений накопилось с последнего успеха. Растёт и
+    //     при сброшенном failStreak (см. clearStaleFailStreaks), чтобы было
+    //     видно ЧАСТОТУ, а не только «серия»;
+    //   failAt — unix-время последнего падения.
+    failPhase: text('fail_phase'),
+    failError: text('fail_error'),
+    failCount: integer('fail_count').default(0),
+    failAt: integer('fail_at'),
   },
   (t) => [
     index('idx_watch_chat').on(t.chatId, t.active),
