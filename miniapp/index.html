@@ -124,6 +124,23 @@
     padding: 18px 4px;
   }
 
+  /* Подсказка «много подписок на одно место»: не ошибка, а совет экономии.
+     Отдельный класс, чтобы не путать с .hint-block (тот — служебный текст,
+     например «список пуст»). */
+  .tip-block {
+    background: color-mix(in srgb, var(--radar) 12%, var(--card));
+    border: 1px solid color-mix(in srgb, var(--radar) 45%, transparent);
+    border-radius: 14px;
+    padding: 12px 14px;
+    margin-top: 12px;
+    font-size: 13.5px;
+    line-height: 1.45;
+    color: var(--text, inherit);
+  }
+  .tip-block b { font-weight: 650; }
+  .tip-block .tip-why { color: var(--hint); margin-top: 4px; }
+  .tip-block .tip-actions { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+
   .card {
     display: flex; gap: 12px;
     background: var(--card);
@@ -834,6 +851,11 @@
       Список пока пуст. Он синхронизирован с ботом: найдите событие во вкладке «Поиск»
       или отправьте боту ключевое слово сообщением в чат.
     </div>
+    <!-- Подсказка «много подписок на одно место». Заполняется в renderWatchlist:
+         если в списке несколько позиций-спектаклей, а площадка у них по сути
+         одна, дешевле следить за площадкой целиком. Это и есть корень проблемы
+         «31 подписка — проверка реже» (см. lib/starve-watchdog.js). -->
+    <div id="wl-tip" class="tip-block hidden"></div>
     <div id="wl-items"></div>
   </section>
 </main>
@@ -1061,6 +1083,7 @@
   function renderWatchlist() {
     $('wl-count').textContent = watchlist.length ? '(' + watchlist.length + ')' : '';
     $('wl-empty').classList.toggle('hidden', watchlist.length > 0);
+    renderWatchlistTip();
     $('wl-items').innerHTML = watchlist.map(function (i) {
       // Идентификатор позиции приходит из снапшота (`wl=` в адресе кнопки) —
       // это ВНЕШНИЕ данные, а он подставляется в атрибуты `data-id`/`data-del`.
@@ -1113,6 +1136,133 @@
     }).join('');
   }
 
+  // ---------- подсказка «площадка вместо списка спектаклей» ----------
+  //
+  // ЗАЧЕМ: каждая подписка — это отдельный поиск и проверка, а их бюджет на
+  // пользователя ограничен. Чат с 31 подпиской на спектакли ОДНОГО театра
+  // проверяется часами вместо минут (прод 03.12.2026: 27 из 31 позиции с
+  // растущим долгом). Подписка на САМУ ПЛОЩАДКУ даёт те же события одной
+  // записью, и бюджет на неё тратится один раз, а не 31.
+  //
+  // Как распознаём «одно место» БЕЗ обращения к серверу: в снапшоте `wl=` у
+  // позиции есть только название, тип и город. Группируем позиции-события по
+  // городу и ищем повторяющееся «место» в названии — самую длинную общую пару
+  // слов, которая встречается в нескольких названиях. Если таких позиций ≥ 3,
+  // показываем совет.
+  //
+  // Правило честное: показываем только СОВЕТ и никогда не удаляем сами —
+  // человек сам решает, заменить ли 5 спектаклей на театр.
+  var TIP_MIN_ITEMS = 3;
+  var TIP_STOP_WORDS = {
+    'театр': 1, 'театра': 1, 'спектакль': 1, 'спектакля': 1, 'концерт': 1, 'концерта': 1,
+    'шоу': 1, 'премьера': 1, 'новогодний': 1, 'новогоднее': 1, 'новогодняя': 1,
+    'детский': 1, 'детская': 1, 'для': 1, 'детей': 1, 'в': 1, 'на': 1, 'и': 1,
+    'theatre': 1, 'concert': 1, 'show': 1,
+  };
+  function tipWords(title) {
+    return String(title || '')
+      .toLowerCase()
+      .replace(/[ё]/g, 'е')
+      .replace(/[^\u0430-\u044f0-9a-z\s]/gi, ' ')
+      .split(/\s+/)
+      .filter(function (w) { return w.length >= 3 && !TIP_STOP_WORDS[w]; });
+  }
+  // Слово для показа человеку: нормализация tipWords схлопывает «ё»→«е», а в
+  // тексте нужен исходный вид («Ёлка», а не «Елка»). Ищем слово на месте в
+  // оригинальном названии и берём его как есть; не нашли — восстанавливаем «ё».
+  function tipWordDisplay(original, normalized) {
+    var re = new RegExp('(^|[^\\u0430-\\u044f\\u0451a-z0-9])(' + normalized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/е/g, '[её]') + ')', 'i');
+    var m = re.exec(String(original || ''));
+    if (m) return m[2];
+    return normalized;
+  }
+  function plural(n, one, few, many) {
+    var a = Math.abs(n) % 100;
+    var b = a % 10;
+    if (a > 10 && a < 20) return many;
+    if (b > 1 && b < 5) return few;
+    if (b === 1) return one;
+    return many;
+  }
+  // Предложный падеж для подсказки: «в Минске», «в Бресте», «в Витебске».
+  // Картой, а не правилами: названий мало, а правила ошибаются на «Молодечно»,
+  // «Пинск», «Слуцк». Неизвестный слаг → «в городе <метка>», чтобы фраза не ломалась.
+  function cityIn(slug) {
+    var M = {
+      minsk: 'Минске', brest: 'Бресте', vitebsk: 'Витебске', gomel: 'Гомеле',
+      mogilev: 'Могилёве', grodno: 'Гродно', bobruisk: 'Бобруйске',
+      baranovichi: 'Барановичах', novopolock: 'Новополоцке', borisov: 'Борисове',
+      soligorsk: 'Солигорске', mozyry: 'Мозыре', pinsk: 'Пинске', lida: 'Лиде',
+      molodechno: 'Молодечно', orsha: 'Орше', kobrin: 'Кобрине',
+      svetlogorsk: 'Светлогорске', rechica: 'Речице', slonim: 'Слоне',
+      sluck: 'Слуцке',
+    };
+    return M[slug] || null;
+  }
+  function renderWatchlistTip() {
+    var tip = $('wl-tip');
+    if (!tip) return;
+    // У кого «место» вообще может повторяться: события (названия спектаклей) и
+    // ключевики (человек часто вводит НАЗВАНИЯ спектаклей словом — именно так
+    // выглядят 31 подписка Виктории: «Морозко», «Красная шапочка», …).
+    // Ключевики важно включить: без них подсказка не срабатывала бы в самом
+    // частом реальном случае — списке спектаклей, добавленных «по слову».
+    var groups = {};
+    watchlist.forEach(function (i) {
+      if (i.k !== 'event' && i.k !== 'query') return;
+      // У ключевика города нет (i.c = null) — он «ищет везде», поэтому
+      // группируем по названию, а город берём как «—».
+      var city = i.c || '—';
+      var words = tipWords(i.t);
+      words.forEach(function (w) {
+        var key = city + '|' + w;
+        (groups[key] || (groups[key] = [])).push(i);
+      });
+    });
+    // Ищем лучшую группу: больше всего позиций, но слово не односимвольное.
+    var best = null;
+    Object.keys(groups).forEach(function (key) {
+      var list = groups[key];
+      var uniq = {};
+      var n = 0;
+      list.forEach(function (i) { if (!uniq[i.i]) { uniq[i.i] = 1; n++; } });
+      if (n < TIP_MIN_ITEMS) return;
+      if (!best || n > best.n) best = { key: key, n: n, items: list, word: key.split('|')[1], city: key.split('|')[0] };
+    });
+    if (!best) {
+      tip.classList.add('hidden');
+      tip.innerHTML = '';
+      return;
+    }
+    // Есть ли уже подписка на площадку в этом же городе — тогда совет бессмыслен.
+    var hasVenue = watchlist.some(function (i) {
+      return i.k === 'venue' && (i.c || '—') === best.city;
+    });
+    if (hasVenue) {
+      tip.classList.add('hidden');
+      tip.innerHTML = '';
+      return;
+    }
+    // Слово и город для показа: исходное написание, а не нормализованное.
+    var sampleTitle = (best.items[0] && best.items[0].t) || '';
+    var wordRaw = tipWordDisplay(sampleTitle, best.word);
+    var word = esc(wordRaw.charAt(0).toUpperCase() + wordRaw.slice(1));
+    // «в Минске», а для неизвестного города — «в городе Минск».
+    var inCity = best.city === '—' ? '' : (cityIn(best.city) ? ' в ' + esc(cityIn(best.city)) : ' в городе ' + esc(cityLabelStatic(best.city)));
+    // То же без предлога — для «найдите площадку в Минске».
+    var findCity = best.city === '—' ? '' : (cityIn(best.city) ? ' в ' + esc(cityIn(best.city)) : ' с городом ' + esc(cityLabelStatic(best.city)));
+    var subs = plural(best.n, 'подписка', 'подписки', 'подписок');
+    tip.innerHTML =
+      '<b>💡 Экономнее следить за площадкой</b>' +
+      '<div class="tip-why">У вас ' + best.n + ' ' + subs + ' с «' + word + '»' + inCity + '. ' +
+      'Следить за самой площадкой дешевле: те же спектакли, но одна подписка — значит ' +
+      'бот проверяет их чаще и не пропускает старт продаж.</div>' +
+      '<div class="tip-why">Как заменить: во вкладке «Поиск» найдите площадку' + findCity +
+      ' и нажмите «Следить за площадкой», а эти спектакли удалите.</div>';
+    tip.classList.remove('hidden');
+  }
+
+  // Человекочитаемая метка города по слагу (для списка и подсказки).
   function cityLabelStatic(slug) {
     if (slug === 'all') return 'все города';
     const found = CITIES.find(function (c) { return c.slug === slug; });
