@@ -273,6 +273,12 @@ export const checkLog = sqliteTable(
     // Позиции не проверялись: их чат заблокировал бота (Telegram 403). Отдельный
     // счётчик, а не error_items: это не сбой, а отсутствие адресата (lib/delivery.js).
     blockedChat: integer('blocked_chat').default(0),
+    // Перечитывание событий ИЗ БАЗЫ, независимо от поиска (refillStaleEvents в
+    // lib/checker.js): сколько событий обновили и сколько уведомлений отправили.
+    // Раньше события перечитывались только когда их снова возвращал поиск —
+    // за сутки из 845 обновлялось 49.
+    eventRefilled: integer('event_refilled').default(0),
+    notifiedRefill: integer('notified_refill').default(0),
   },
   (t) => [
     index('idx_check_log_started').on(t.startedAt),
