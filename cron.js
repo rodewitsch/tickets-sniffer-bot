@@ -12,6 +12,7 @@ import { STATS_SEND_HOUR, STATS_SEND_MINUTE } from './lib/config.js';
 import { runMigrations } from './migrate.js';
 import { STALE_CHECK_MIN } from './env.js';
 import { watchdogTick } from './lib/watchdog.js';
+import { starveWatchdogTick } from './lib/starve-watchdog.js';
 
 // Миграции при старте. Раньше их применял только server.js, а cron запускается
 // отдельным контейнером и писал в check_log раньше, чем bot успевал обновить
@@ -72,6 +73,11 @@ async function tick() {
   // планирования следующего цикла, чтобы задержка Telegram-запроса не сдвигала
   // график. Сбои сторожа глотает он сам (см. lib/watchdog.js).
   await watchdogTick({ lastError, staleMin: STALE_CHECK_MIN, delayMin });
+  // Второй сторож — про «опрос идёт, но подписки проверяются слишком редко».
+  // Первый этого не видит по построению: циклы идут исправно, meta.lastCheckAt
+  // свежий, ошибок нет — а конкретные позиции стоят в «долге» часами, потому что
+  // их откладывает квота бюджета (прод: 27 позиций одного чата с долгом до 6).
+  await starveWatchdogTick();
 }
 
 function scheduleNext() {
