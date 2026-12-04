@@ -264,6 +264,10 @@ export const checkLog = sqliteTable(
     presaleSkipped: integer('presale_skipped').default(0),
     // Отказы в бюджете из-за лимита НА ЧАТ (а не общего исчерпания цикла).
     perChatDenied: integer('per_chat_denied').default(0),
+    // Отказы ГОРЯЧЕЙ позиции: не хватило её кошелька (см. HOT_BUDGET_* в
+    // lib/checker.js). Отдельный счётчик — чтобы в отчёте «горячий пул кончился»
+    // не смешивалось с «у чата мало квоты»: лечится разными настройками.
+    hotDenied: integer('hot_denied').default(0),
     // Исходы проверки позиций — ответ на «почему позиция ничего не проверила».
     skippedFresh: integer('skipped_fresh').default(0),
     noBudget: integer('no_budget').default(0),

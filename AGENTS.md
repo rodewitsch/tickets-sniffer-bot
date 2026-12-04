@@ -23,12 +23,12 @@ Compose (`bot`, `cron`, `web`/Caddy).
 | `drizzle/` | Generated migration SQL + journal (from `drizzle-kit generate`), applied at startup. |
 | `api.js` | Telegram Bot API: `api.<method>(params)` → unwrapped result, throws `BotApiError`. |
 | `env.js` | Config from `process.env`: `BOT_TOKEN`, `PORT`, `DB_PATH`, `CHECK_SECRET`, `WEBHOOK_SECRET`, `API_HOST`. |
-| `lib/` | Business logic: `checker`, `watch`, `menus`, `webapp`, `util`, `http`, `jsonld`, `normalize`, `stats`, `ai-report`, `delivery`, `sources/{afisha,ticketpro,bezkassira}`, `config`. |
+| `lib/` | Business logic: `checker`, `watch`, `menus`, `webapp`, `util`, `http`, `jsonld`, `normalize`, `cities`, `stats`, `ai-report`, `delivery`, `budget`, `search-cache`, `venue-queue`, `starve-watchdog`, `watchdog`, `meta-store`, `telegram-auth`, `feedback`, `feedback-bridge`, `reply`, `sources/{afisha,ticketpro,bezkassira}`, `config`. |
 | `handlers/` | Webhook handlers, one per update type (`message`, `callback_query`). |
 | `server.js` | HTTP server: `POST /webhook`, `GET /check`, `GET /health`. Entrypoint. |
 | `migrate.js` | Applies `drizzle/` migrations. Runs at server startup and via `npm run migrate`. |
 | `check.js` | One-shot check cycle (CLI). |
-| `cron.js` | Loop that runs the check on a randomized schedule: 15–30 min during 9:00–21:00, 60–120 min at night (docker `cron` service, TZ=Europe/Minsk). |
+| `cron.js` | Loop that runs the check on a randomized schedule: peak 17:00–21:00 — 3–6 min, day 9:00–21:00 — 5–10 min, night — 30–60 min (docker `cron` service, TZ=Europe/Minsk). |
 | `scripts/set-webhook.mjs` | Sets the Telegram webhook URL. |
 | `Dockerfile`, `docker-compose.yml`, `Caddyfile` | Containerization + HTTPS reverse proxy. |
 | `miniapp/` | Static Telegram Mini App (hosted on GitHub Pages, not served by the bot). |
@@ -215,6 +215,41 @@ Compose (`bot`, `cron`, `web`/Caddy).
   (`feat:`, `fix:`, `refactor:`, `chore:`, `docs:`, `test:`, `ci:`, etc.), e.g.
   `fix: refresh mini app watch list after delete`. Never write commit messages in
   Russian — project UI/docs are in Russian, but commit messages must be English.
+
+## Polling budget (do not undo)
+
+`DETAIL_BUDGET` (72) is split: half is reserved for venues (`VENUE_BUDGET_RESERVE`),
+the rest is the "plain pool" shared by watch items. Three rules keep it fair —
+each was added after production showed starved subscriptions:
+
+1. **Spend after deciding, not before.** In `checkQueryItem` the `budget.trySpend(1, …)`
+   call must stay **below** the "is this event fresh?" check (`freshEventUids` in
+   `lib/watch.js`). Doing it earlier burned a unit on an event that was then skipped,
+   which showed up as 2852 `perChatDenied` per day at 23% pool usage.
+2. **Free notifications cost nothing.** `known.onSale → notifyIfDue` must not call
+   `trySpend` — no site request is made, so it must not consume a unit.
+3. **"Hot" positions have their own wallet.** `isHotItem()` (event starts within
+   `HOT_WINDOW_DAYS`) spends from `hotBudget` (`HOT_BUDGET_SHARE` of the pool, capped
+   by `HOT_BUDGET_MAX`). The chat quota still applies to both branches, so a chat
+   with 31 subscriptions cannot buy more units. `DETAIL_BUDGET` does not grow.
+
+Counters `per_chat_denied` vs `hot_denied` (`check_log`, migration `0022`) are
+deliberately separate: they are fixed by different settings.
+
+## Ask before irreversible actions
+
+**Never commit, push, or touch the production server without explicit permission.**
+Before each of these, ask the user in chat and wait for a clear "yes":
+
+- `git commit` / `git add` + commit — even if the work is finished and tests pass;
+- `git push` to any remote/branch (default target is `main`);
+- any command on the Droplet/server (`ssh`, `docker …`, `docker compose up`,
+  deploy, `npm run migrate` in prod, reading or editing files there).
+
+A prior "go ahead" covers **only that one action**. Permission obtained for a
+commit does not extend to a push, and permission for a push does not extend to
+deploying. If the permission is not explicit — **stop and ask; do not do it**.
+Read-only local commands (`npm test`, `grep`, reading files) do not need this.
 
 ## Run / deploy
 

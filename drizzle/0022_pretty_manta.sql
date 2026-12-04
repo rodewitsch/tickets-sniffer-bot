@@ -1,0 +1,1 @@
+ALTER TABLE `check_log` ADD `hot_denied` integer DEFAULT 0;
