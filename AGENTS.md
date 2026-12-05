@@ -267,6 +267,23 @@ deliberately separate: they are fixed by different settings.
    ten minutes ago stops waiting behind the rest of the list. Never withholds that
    unit: if the pool is gone, the position is simply deferred as usual.
 
+7. **The plan is built from ALL active positions, not just the healthy ones.**
+   This was the actual root cause of item 6's remaining cases. `planned` used to be
+   `healthy` (`deferStreak = 0 && failStreak < 3`), so a chat whose only position
+   carried debt had **no plan entry at all** → `plainPlan.get(chatId) === undefined`
+   → quota 0 → deferred → debt +1, forever. Production 05.12.2026: **all 26** chats
+   that still carried debt had exactly one position, all in debt 226+, none checked
+   for 46 hours, while the pool was only 30/90 spent (`detail_denied = 0`).
+
+   The plan is now built from every deliverable position (healthy first, then debt
+   ones, deduplicated by id — `healthy` is a *subset* of `effectiveItems`, so plain
+   concatenation would double-count and inflate a chat's quota). The separate
+   `debtGrant`/`debtPool` was **removed**: once debt positions are in the plan shape,
+   adding debt on top grants the same unit twice and the sum invariant breaks. Debt
+   now affects only the **order** (`byDebt`), never the quota size. Verified by
+   simulating the real 61-chat / 138-position shape: chats with quota 0 went from 26
+   to 0, sum of quotas exactly 90.
+
 ## Ask before irreversible actions
 
 **Never commit, push, or touch the production server without explicit permission.**Before each of these, ask the user in chat and wait for a clear "yes":

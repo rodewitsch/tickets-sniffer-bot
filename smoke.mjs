@@ -268,6 +268,37 @@ async function main() {
     assert.equal(plan.size, 10, 'all chats present');
   }
 
+  // ФОРМА ПРОДА 05.12.2026: 61 чат, 138 позиций, 26 чатов с ОДНОЙ позицией
+  // в долге и нулём «здоровых». Это тот случай, когда `planned = healthy`
+  // давал таким чатам квоту 0 навсегда: квота = план(нет здоровых) + долг
+  // (половина пула, разбирали лидеры по сумме). Позиция откладывалась
+  // повторно, долг рос до 228 при detail_denied = 0.
+  //
+  // Проверяем именно распределение: каждый чат с долгом должен получить
+  // хотя бы одну единицу, а не только самые «долговые».
+  {
+    const items = [];
+    let id = 0;
+    // 26 чатов по одной позиции в долге
+    for (let c = 0; c < 26; c++) items.push({ chatId: 1000 + c, kind: 'query', id: id++, deferStreak: 228 });
+    // 25 чатов со здоровыми позициями (по 2)
+    for (let c = 0; c < 25; c++) {
+      items.push({ chatId: 2000 + c, kind: 'query', id: id++, deferStreak: 0 });
+      items.push({ chatId: 2000 + c, kind: 'query', id: id++, deferStreak: 0 });
+    }
+    const healthyItems = items.filter((i) => !i.deferStreak);
+    const debtItems = items.filter((i) => i.deferStreak);
+    // Форма плана включает и здоровые, и долговые позиции.
+    const plannedForm = [...healthyItems, ...debtItems];
+    const plan = planPerChatAllocation(plannedForm, 90);
+    let zeroDebtChats = 0;
+    for (const it of debtItems) if ((plan.get(it.chatId) || 0) < 1) zeroDebtChats++;
+    assert.equal(zeroDebtChats, 0,
+      'every chat whose only item carries debt must get a quota (prod 05.12.2026: 26 chats had 0)');
+    assert.ok(sumPlan(plan) <= 90, `plan sum ${sumPlan(plan)} <= 90`);
+    assert.equal(plan.size, 51, 'all chats present');
+  }
+
   // check_log: новые колонки пишутся и читаются (миграция 0006).
   await db.insert(checkLog).values({
     checked: 5, cityProbes: 3, cityChecks: 2, cityProbesMax: 3, venueQuotaHit: 1,
