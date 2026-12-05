@@ -238,8 +238,7 @@ deliberately separate: they are fixed by different settings.
 
 ## Ask before irreversible actions
 
-**Never commit, push, or touch the production server without explicit permission.**
-Before each of these, ask the user in chat and wait for a clear "yes":
+**Never commit, push, or touch the production server without explicit permission.**Before each of these, ask the user in chat and wait for a clear "yes":
 
 - `git commit` / `git add` + commit — even if the work is finished and tests pass;
 - `git push` to any remote/branch (default target is `main`);
@@ -250,6 +249,22 @@ A prior "go ahead" covers **only that one action**. Permission obtained for a
 commit does not extend to a push, and permission for a push does not extend to
 deploying. If the permission is not explicit — **stop and ask; do not do it**.
 Read-only local commands (`npm test`, `grep`, reading files) do not need this.
+
+## Who we may write to (hard rule)
+
+**The AI assistant may message ONLY the bot owner (`STATS_CHAT_ID`).** Any
+message to an end user / any other chat requires the owner's **explicit
+permission, obtained for that specific message**. This applies to:
+
+- the AI daily report prompt (`lib/ai-report.js`, `SYSTEM_PROMPT`) — it must
+  never advise "предупредить пользователя / напиши в чат"; recommendations are
+  technical only, and anything user-facing is marked «решение владельца»;
+- the starvation watchdog (`lib/starve-watchdog.js`) — its alert goes to
+  `STATS_CHAT_ID` only and its "what to do" text must not suggest mass
+  messaging;
+- any new broadcast, warning or notification feature.
+
+If the task implies writing to users, **stop and ask the owner first.**
 
 ## Run / deploy
 
