@@ -236,6 +236,17 @@ each was added after production showed starved subscriptions:
 Counters `per_chat_denied` vs `hot_denied` (`check_log`, migration `0022`) are
 deliberately separate: they are fixed by different settings.
 
+4. **A position that spent nothing is not starving.** `runCheck` counts units the
+   position actually spent (`scopedCounted` wrapper around `trySpend`/`spend`) and
+   only bumps `deferStreak` on a real budget refusal. If it was the position's turn
+   (`byDebt`), the budget was there, and nothing was spent, the data was fresh and
+   no site request was needed — the debt is **false** (`defer_reason = 'free'`) and
+   is cleared by `resetWatchItemDebt`. Production 05.12.2026: 25 positions in 9
+   chats reached debt 177 with `detail_denied = 0` and `hot_denied = 0`, which
+   raised "Подписки проверяются слишком редко" alerts and prompted "raise the
+   budget" advice for a budget nobody was exhausting. `starvedChats`,
+   `collectDiagnostics` and the daily report skip `defer_reason = 'free'`.
+
 ## Ask before irreversible actions
 
 **Never commit, push, or touch the production server without explicit permission.**Before each of these, ask the user in chat and wait for a clear "yes":
