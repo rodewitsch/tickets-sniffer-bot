@@ -115,6 +115,19 @@ function dateFromNotification(cb) {
   return line ? decodeOnce(stripTags(line)).replace(/^📅\s*/, '').trim() || null : null;
 }
 
+// Правка сообщения, а при невозможности — новое сообщение. Bot API не умеет
+// `deleteMessage` через api.js (метода там нет), поэтому «удалить и отправить»
+// заменили этим: пользователь всё равно видит результат, а исключения на
+// «message is not modified» тоже гасятся здесь.
+async function editOrSend({ isEditable, chatId, msgId, text, parse_mode = 'HTML', reply_markup, link_preview_options }) {
+  if (isEditable) {
+    try {
+      return await api.editMessageText({ chat_id: chatId, message_id: msgId, text, parse_mode, reply_markup, link_preview_options });
+    } catch { /* сообщение могло исчезнуть/не изменилось */ }
+  }
+  return api.sendMessage({ chat_id: chatId, text, parse_mode, reply_markup, link_preview_options });
+}
+
 export default async function (cb) {
   const data = cb.data || '';
   const chatId = cb.message?.chat?.id || cb.from?.id;
@@ -437,44 +450,41 @@ export default async function (cb) {
   // ── «🔕 Заглушённые события»: список и снятие заглушек ─────────────────────
   // Обратный путь к кнопке «Больше не уведомлять»: без него человек, заглушивший
   // спектакль, не может вернуть его, не отключая подписку на слово целиком.
-  if (data === 'muted:list') {
-    const rows = await listMutedEvents(chatId);
-    const text = renderMutedEvents(rows);
-    const kb = mutedEventsKeyboard(rows);
-    if (isEditable) {
-      await api.editMessageText({ chat_id: chatId, message_id: msgId, text, parse_mode: 'HTML', reply_markup: kb });
-    } else {
-      await api.sendMessage({ chat_id: chatId, text, parse_mode: 'HTML', reply_markup: kb });
-    }
-    return;
-  }
-
-  if (data === 'muted:clear') {
-    await unmuteAllEvents(chatId);
-    const text = '🔔 Готово: снова буду присылать уведомления про все ранее заглушённые события.';
-    if (isEditable) {
-      await api.editMessageText({ chat_id: chatId, message_id: msgId, text, parse_mode: 'HTML', reply_markup: mutedEventsKeyboard([]) });
-    } else {
-      await api.sendMessage({ chat_id: chatId, text, parse_mode: 'HTML', reply_markup: mutedEventsKeyboard([]) });
-    }
-    return;
-  }
-
-  if (data.startsWith('muted:un:')) {
-    const id = Number(data.slice('muted:un:'.length));
-    // Владельца проверяет сам unmuteEvent (условие по chatId), чужой id безопасен.
-    // Снимается всё событие целиком (вместе с легаси-строками по дням).
-    const name0 = await unmuteEvent(chatId, id);
-    const rows = await listMutedEvents(chatId);
-    const name = name0 ? `«${escapeHtml(name0)}»` : 'это событие';
-    const text = name0
-      ? `🔔 Снова слежу: ${name} (на все даты).${rows.length ? '' : '\n\nЗаглушённых событий больше нет.'}`
-      : '🤔 Этого события нет в списке заглушённых — возможно, уже включено.';
-    const kb = mutedEventsKeyboard(rows);
-    if (isEditable) {
-      await api.editMessageText({ chat_id: chatId, message_id: msgId, text, parse_mode: 'HTML', reply_markup: kb });
-    } else {
-      await api.sendMessage({ chat_id: chatId, text, parse_mode: 'HTML', reply_markup: kb });
+  //
+  // ⚠️ Открытие/изменение экрана заглушек обёрнуто в try/catch. Раньше исключение
+  // (например, «no such column: last_hit_at» на базе без накатанной миграции)
+  // уходило только в console.error вебхука, а человек видел «нажал — ничего».
+  // Теперь пользователь получает видимый отказ, а не мёртвую кнопку.
+  if (data === 'muted:list' || data === 'muted:clear' || data.startsWith('muted:un:')) {
+    try {
+      let text;
+      let rows;
+      if (data === 'muted:list') {
+        rows = await listMutedEvents(chatId);
+        text = renderMutedEvents(rows);
+      } else if (data === 'muted:clear') {
+        await unmuteAllEvents(chatId);
+        rows = [];
+        text = '🔔 Готово: снова буду присылать уведомления про все ранее заглушённые события.';
+      } else {
+        const id = Number(data.slice('muted:un:'.length));
+        // Владельца проверяет сам unmuteEvent (условие по chatId), чужой id безопасен.
+        // Снимается всё событие целиком (вместе с легаси-строками по дням).
+        const name0 = await unmuteEvent(chatId, id);
+        rows = await listMutedEvents(chatId);
+        const name = name0 ? `«${escapeHtml(name0)}»` : 'это событие';
+        text = name0
+          ? `🔔 Снова слежу: ${name} (на все даты).${rows.length ? '' : '\n\nЗаглушённых событий больше нет.'}`
+          : '🤔 Этого события нет в списке заглушённых — возможно, уже включено.';
+      }
+      const kb = mutedEventsKeyboard(rows);
+      await editOrSend({ isEditable, chatId, msgId, text, reply_markup: kb });
+    } catch (err) {
+      console.error('muted-events screen failed:', err && err.message || err);
+      await editOrSend({
+        isEditable, chatId, msgId,
+        text: '⚠️ Не получилось открыть список заглушённых событий. Попробуйте ещё раз через минуту — я уже вижу ошибку.',
+      }).catch(() => {});
     }
     return;
   }
@@ -513,23 +523,14 @@ export default async function (cb) {
   if (data === 'account:disable:yes') {
     const counts = await deleteAllUserData(chatId);
     console.log(`[account] chat ${chatId} отключил бота: удалено позиций ${counts.watchItems}, очередки площадок ${counts.venueQueue}, уведомлений ${counts.notifications}`);
-    // Сначала снимаем кнопки со «страшного» вопроса (если сообщение можно править),
-    // затем убираем reply-клавиатуру: иначе «Мой список»/«Отключить бота» останутся
-    // под полем ввода у человека, который только что попросил всё стереть.
-    if (isEditable) {
-      try {
-        await api.deleteMessage({ chat_id: chatId, message_id: msgId });
-      } catch {
-        try {
-          await api.editMessageReplyMarkup({ chat_id: chatId, message_id: msgId, reply_markup: { inline_keyboard: [] } });
-        } catch { /* сообщение могло исчезнуть */ }
-      }
-    }
-    await api.sendMessage({
-      chat_id: chatId,
+    // Снимаем кнопки со «страшного» вопроса правкой текста: метода `deleteMessage`
+    // в api.js НЕТ (Proxy шлёт неизвестный метод в Bot API, получает not found и
+    // бросает), поэтому `await api.deleteMessage(...)` в try падал всегда, а
+    // следом падал и вызов ниже — пользователь не видел ни «Бот отключён», ни
+    // снятой reply-клавиатуры. Теперь вопрос заменяется итогом, а не удаляется.
+    await editOrSend({
+      isEditable, chatId, msgId,
       text: disabledText(counts),
-      parse_mode: 'HTML',
-      // Пустая reply-клавиатура: убирает постоянные кнопки под полем ввода.
       reply_markup: { remove_keyboard: true },
     });
     return;
