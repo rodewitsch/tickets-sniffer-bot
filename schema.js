@@ -163,6 +163,10 @@ export const mutedEvents = sqliteTable(
     title: text('title'),
     dateText: text('date_text'),
     mutedAt: integer('muted_at').default(sql`(unixepoch())`),
+    // Когда заглушка последний раз СРАБОТАЛА (остановила уведомление) — ставится
+    // в `isMuted()` в lib/checker.js. Только по этому полю и удаляются старые
+    // заглушки: если событие месяц не пыталось прийти, глушить больше нечего.
+    lastHitAt: integer('last_hit_at').default(sql`(unixepoch())`),
   },
   (t) => [
     uniqueIndex('uidx_muted_chat_key').on(t.chatId, t.dedupeKey),

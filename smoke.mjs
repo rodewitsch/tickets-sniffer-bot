@@ -491,46 +491,43 @@ async function main() {
   const delMuted = await deleteAllUserData(muteChat);
   assert.equal(delMuted.mutedEvents, 1, 'account deletion removes muted events');
 
-  // Уборка мёртвых заглушек: событие прошло / давно не в продаже — глушить
-  // больше нечего, строка только копится. Живые заглушки НЕ трогаются.
+  // Уборка «остывших» заглушек: удаляется только та, чья проверка перед отправкой
+  // (isMuted) не срабатывала 30 дней. Глушение ставит last_hit_at, а срабатывание
+  // его обновляет — значит живое событие держит строку вечно.
   {
     const { sweepMutedEvents } = await import('./lib/watch.js');
     const sweepChat = 900007;
     const nowSec = Math.floor(Date.now() / 1000);
     const day = (ts) => Math.floor(ts / 86400);
-    await db.insert(users).values({ chatId: sweepChat }).run();
-    // Событие давно прошло и ушло из продажи.
-    await db.insert(events).values({
-      source: 'afisha', uid: 'sweep-past@minsk', title: 'Прошедший спектакль',
-      url: 'https://24afisha.by/ru/minsk/event/sweep-past',
-      startsAt: nowSec - 3 * 86400, onSale: false, status: 'ended', lastCheckedAt: nowSec,
-    }).run();
-    // Событие в продаже на будущую дату — глушку снимать НЕЛЬЗЯ.
-    await db.insert(events).values({
-      source: 'afisha', uid: 'sweep-live@minsk', title: 'Живой спектакль',
-      url: 'https://24afisha.by/ru/minsk/event/sweep-live',
-      startsAt: nowSec + 10 * 86400, onSale: true, status: 'onsale', lastCheckedAt: nowSec,
-    }).run();
-    // Далёкое событие, которое просто не в продаже пока (билеты ещё не открыли):
-    // проверялось только что → заглушка остаётся.
-    await db.insert(events).values({
-      source: 'afisha', uid: 'sweep-future@minsk', title: 'Будущий спектакль',
-      url: 'https://24afisha.by/ru/minsk/event/sweep-future',
-      startsAt: nowSec + 20 * 86400, onSale: false, status: 'presale', lastCheckedAt: nowSec,
-    }).run();
     const mk = (name, d) => `ev:${name}:${d}`;
-    await muteEvent({ chatId: sweepChat, dedupeKey: mk('прошедший спектакль', day(nowSec - 3 * 86400)), title: 'Прошедший спектакль' });
+    const hitAgo = (title, days) => db.update(mutedEvents)
+      .set({ lastHitAt: nowSec - days * 86400 })
+      .where(and(eq(mutedEvents.chatId, sweepChat), eq(mutedEvents.title, title)))
+      .run();
+    await db.insert(users).values({ chatId: sweepChat }).run();
+    // Свежее глушение (hit только что) — остаётся.
     await muteEvent({ chatId: sweepChat, dedupeKey: mk('живой спектакль', day(nowSec + 10 * 86400)), title: 'Живой спектакль' });
-    await muteEvent({ chatId: sweepChat, dedupeKey: mk('будущий спектакль', day(nowSec + 20 * 86400)), title: 'Будущий спектакль' });
-    // Легаси-строка по дням на прошедшую дату (не проходит через muteEvent, который ставит `*`).
-    await db.insert(mutedEvents).values({
-      chatId: sweepChat, dedupeKey: mk('старое имя', day(nowSec - 40 * 86400)), title: 'Старое имя',
-    }).run();
+    // Срабатывало 10 дней назад — висит.
+    await muteEvent({ chatId: sweepChat, dedupeKey: mk('неизвестное', 0), title: 'Неизвестное' });
+    await hitAgo('Неизвестное', 10);
+    // Срабатывало 40 дней назад — удаляется.
+    await muteEvent({ chatId: sweepChat, dedupeKey: mk('старое имя', day(nowSec - 40 * 86400)), title: 'Старое имя' });
+    await hitAgo('Старое имя', 40);
+    // Легаси-строка без last_hit_at, глушена 40 дней назад — удаляется (по muted_at).
+    await muteEvent({ chatId: sweepChat, dedupeKey: mk('легаси', day(nowSec - 40 * 86400)), title: 'Легаси' });
+    await db.update(mutedEvents)
+      .set({ mutedAt: nowSec - 40 * 86400, lastHitAt: null })
+      .where(and(eq(mutedEvents.chatId, sweepChat), eq(mutedEvents.title, 'Легаси')))
+      .run();
     assert.equal((await listMutedEvents(sweepChat)).length, 4, 'four mutes before sweep');
     await sweepMutedEvents();
     const left = await db.select().from(mutedEvents).where(eq(mutedEvents.chatId, sweepChat)).all();
     const leftNames = left.map((r) => r.title).sort();
-    assert.deepEqual(leftNames, ['Будущий спектакль', 'Живой спектакль'], 'sweep keeps only live mutes');
+    assert.deepEqual(
+      leftNames,
+      ['Живой спектакль', 'Неизвестное'],
+      'sweep removes only mutes whose check has not fired for 30+ days',
+    );
     await deleteAllUserData(sweepChat);
   }
 
