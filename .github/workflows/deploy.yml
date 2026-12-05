@@ -74,10 +74,13 @@ jobs:
             # имя. Порядок обязателен: web зависит от bot, поэтому сначала bot.
             docker compose up -d --force-recreate --no-deps web
             # Проверяем, что цепочка реально жива, а не «контейнеры Up».
-            # Домен читаем из .env сервера: в ssh-сеанс переменные GitHub не
-            # попадают, а `docker compose` берёт их оттуда же.
-            DOMAIN=$(grep -E "^TICKET_DOMAIN=" .env | head -1 | cut -d= -f2- | tr -d "\"'\r")
+            # Домен берём из работающего контейнера Caddy, а не из .env: внутри
+            # одинарных кавычек ssh нельзя безопасно вычищать кавычки из .env
+            # (сломало деплой 05.12.2026 — «unexpected EOF while looking for
+            # matching»). Caddy уже знает свой домен — спрашиваем у него.
             sleep 5
+            DOMAIN=$(docker exec tickets-bot-web printenv TICKET_DOMAIN)
+            echo "checking https://$DOMAIN/health"
             curl -fsS -m 20 -o /dev/null "https://$DOMAIN/health" \
               || (echo "health через Caddy недоступен — вебхук не доставит сообщения" >&2; exit 1)
           '
