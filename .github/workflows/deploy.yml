@@ -61,4 +61,23 @@ jobs:
             docker load -i images/tickets-bot.tar.gz
             rm -f images/tickets-bot.tar.gz
             docker compose up -d
+            # ВАЖНО: пересоздаём Caddy ПОСЛЕ бота.
+            #
+            # `docker compose up -d` пересоздаёт bot (новый образ), и контейнер
+            # получает НОВЫЙ IP в сети compose. Caddy проксирует по имени
+            # `reverse_proxy bot:8080`, но имя он резолвит лишь при старте и
+            # дальше держит старый адрес — в проде 05.12.2026 вебхук отдавал
+            # 502 `dial tcp 172.18.0.2:8080: connect: connection refused` и
+            # `lookup bot on 127.0.0.11:53: server misbehaving`: все входящие
+            # сообщения (команды, кнопки) не доходили до бота, хотя сам бот и
+            # cron работали. Пересоздание web заставляет его заново разрешить
+            # имя. Порядок обязателен: web зависит от bot, поэтому сначала bot.
+            docker compose up -d --force-recreate --no-deps web
+            # Проверяем, что цепочка реально жива, а не «контейнеры Up».
+            # Домен читаем из .env сервера: в ssh-сеанс переменные GitHub не
+            # попадают, а `docker compose` берёт их оттуда же.
+            DOMAIN=$(grep -E "^TICKET_DOMAIN=" .env | head -1 | cut -d= -f2- | tr -d "\"'\r")
+            sleep 5
+            curl -fsS -m 20 -o /dev/null "https://$DOMAIN/health" \
+              || (echo "health через Caddy недоступен — вебхук не доставит сообщения" >&2; exit 1)
           '
