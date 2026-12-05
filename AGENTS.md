@@ -257,6 +257,16 @@ deliberately separate: they are fixed by different settings.
    **Before touching either number, simulate the real chat-size shape** — `npm test`
    does not catch a cap that never binds.
 
+6. **A position with `last_checked_at IS NULL` gets its own quota.**
+   Production 05.12.2026: `detail_denied = 0` for 3622 cycles, yet ~70 positions sat
+   at debt 210+. All of them had **never** been checked once — the chat's quota was
+   spent by *other* positions of the same chat, so `byDebt` led them to the front
+   every cycle and they were deferred again, forever. `planPerChatAllocation` now adds
+   **one unit per never-checked position** (above `DETAIL_BUDGET_MIN_PER_CHAT`), and
+   the extra units are subtracted from the shared pool first. A subscription added
+   ten minutes ago stops waiting behind the rest of the list. Never withholds that
+   unit: if the pool is gone, the position is simply deferred as usual.
+
 ## Ask before irreversible actions
 
 **Never commit, push, or touch the production server without explicit permission.**Before each of these, ask the user in chat and wait for a clear "yes":

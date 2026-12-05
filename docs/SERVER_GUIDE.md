@@ -26,6 +26,43 @@ ssh -o ConnectTimeout=20 root@209.38.249.69 "cd /opt/tickets-bot && docker compo
 ```
 `Up ... (healthy)` — работает как надо. `(healthy)` появляется у `bot`, т.к. у него есть healthcheck.
 
+### Чистка диска (автоматическая)
+
+Диск Droplet — **8.7 ГБ**, и его заполняет сам деплой: `docker load` из GitHub
+Actions создаёт новый `tickets-bot:latest`, а старый образ остаётся «висеть»
+как `<none>`. За месяц так набегает 3+ ГБ и 60–70 образов, `/` доходит до 93–100 %,
+`docker cp`/`scp` падают с `no space left on device`.
+
+Вместо ручного `docker image prune` это делает скрипт +
+`/opt/tickets-bot/auto-deploy.sh`:
+
+| Что | Где | Частота |
+|---|---|---|
+| `scripts/server-cleanup.sh` — удаляет dangling-образы и кэш сборки | репозиторий, копируется на сервер при установке | — |
+| `/opt/tickets-bot/auto-deploy.sh` — обёртка, пишет лог в `/var/log/tickets-cleanup.log` | сервер | `/etc/cron.d/tickets-cleanup`, каждый час |
+
+Установка (один раз, на сервере):
+
+```bash
+scp scripts/server-cleanup.sh root@209.38.249.69:/opt/tickets-bot/server-cleanup.sh
+ssh root@209.38.249.69 "chmod +x /opt/tickets-bot/server-cleanup.sh"
+ssh root@209.38.249.69 "cat > /opt/tickets-bot/auto-deploy.sh <<'EOF'
+#!/bin/sh
+/opt/tickets-bot/server-cleanup.sh >> /var/log/tickets-cleanup.log 2>&1
+EOF
+chmod +x /opt/tickets-bot/auto-deploy.sh"
+ssh root@209.38.249.69 "cat > /etc/cron.d/tickets-cleanup <<'EOF'
+# Чистка старых docker-образов после деплоя (см. docs/SERVER_GUIDE.md).
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+17 * * * * root /opt/tickets-bot/auto-deploy.sh
+EOF"
+```
+
+Проверить: `tail -5 /var/log/tickets-cleanup.log` и `df -h /`.
+Запущенные контейнеры чистка не задевает — Docker не удаляет используемые образы.
+При `≥ 90 %` занятости скрипт дополнительно снимает все неиспользуемые образы.
+
 Три сервиса:
 | Сервис | Контейнер | Что делает |
 |--------|-----------|------------|

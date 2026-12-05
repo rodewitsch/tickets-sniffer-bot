@@ -223,6 +223,51 @@ async function main() {
     }
   }
 
+  // РЕЗЕРВ НОВИЧКАМ (правило 6 в AGENTS.md). Прод 05.12.2026: `detail_denied = 0`
+  // за 3622 цикла, а у ~70 позиций долг 210+ — все они с `last_checked_at IS NULL`
+  // и ни разу не проверялись, потому что квоту чата забирали СОСЕДИ. Без этого
+  // резерва они откладываются вечно (`bumpWatchItemDefer` каждый цикл).
+  //
+  // Тест проверяет саму причину, а не форму: чат с 5 позициями и минимумом
+  // DETAIL_BUDGET_MIN_PER_CHAT не должен получать меньше, чем число своих
+  // новичков, даже если соседи крупнее.
+  {
+    // Форма прода: 61 чат по 1–3 позиции + один чат с 5, где 1 никогда не
+    // проверялась, + 4 новых у прочих. Пула (90) хватает на резерв.
+    const items = [];
+    let id = 0;
+    for (let chatId = 0; chatId < 61; chatId++) {
+      const n = chatId < 20 ? 1 : (chatId < 50 ? 2 : 3);
+      for (let i = 0; i < n; i++) items.push({ chatId, kind: 'query', id: id++ });
+    }
+    for (let i = 0; i < 5; i++) items.push({ chatId: 999, kind: 'query', id: id++ });
+    // Новые позиции: последняя у большого чата + четыре у маленьких.
+    const neverCheckedIds = [id - 1, 0, 20, 50, 60];
+    const plan = planPerChatAllocation(items, 90, { neverCheckedIds });
+    const expectedNew = new Map();
+    for (const i of items) if (neverCheckedIds.includes(i.id)) {
+      expectedNew.set(i.chatId, (expectedNew.get(i.chatId) || 0) + 1);
+    }
+    for (const [chatId, n] of expectedNew) {
+      assert.ok((plan.get(chatId) || 0) >= n,
+        `chat ${chatId} gets at least its ${n} never-checked unit(s), got ${plan.get(chatId) || 0}`);
+    }
+    assert.ok(sumPlan(plan) <= 90, `newcomer reserve keeps sum ${sumPlan(plan)} <= 90`);
+    assert.equal(plan.size, 62, 'all chats present');
+  }
+  {
+    // Пула меньше, чем новичков: резерв не выдумывает единиц сверх бюджета,
+    // и сумма по-прежнему не больше лимита.
+    const items = [];
+    for (let chatId = 0; chatId < 10; chatId++) for (let i = 0; i < 3; i++) {
+      items.push({ chatId, kind: 'query', id: chatId * 3 + i });
+    }
+    const neverCheckedIds = items.slice(0, 20).map((i) => i.id);
+    const plan = planPerChatAllocation(items, 4, { neverCheckedIds });
+    assert.ok(sumPlan(plan) <= 4, 'reserve never exceeds the pool');
+    assert.equal(plan.size, 10, 'all chats present');
+  }
+
   // check_log: новые колонки пишутся и читаются (миграция 0006).
   await db.insert(checkLog).values({
     checked: 5, cityProbes: 3, cityChecks: 2, cityProbesMax: 3, venueQuotaHit: 1,
