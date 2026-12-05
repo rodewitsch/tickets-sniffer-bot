@@ -217,7 +217,7 @@ Compose (`bot`, `cron`, `web`/Caddy).
 
 ## Polling budget (do not undo)
 
-`DETAIL_BUDGET` (72) is split: half is reserved for venues (`VENUE_BUDGET_RESERVE`),
+`DETAIL_BUDGET` (180, обычных 90) is split: half is reserved for venues (`VENUE_BUDGET_RESERVE`),
 the rest is the "plain pool" shared by watch items. Three rules keep it fair —
 each was added after production showed starved subscriptions:
 
@@ -245,6 +245,17 @@ deliberately separate: they are fixed by different settings.
    raised "Подписки проверяются слишком редко" alerts and prompted "raise the
    budget" advice for a budget nobody was exhausting. `starvedChats`,
    `collectDiagnostics` and the daily report skip `defer_reason = 'free'`.
+
+5. **The per-chat cap is inert while `plain pool < chat count`.**
+   `planPerChatAllocation` starts with `fair = floor(total / chats)`; when that is 0
+   it falls back to handing out single units in order, so only the first `total`
+   chats get anything and everyone else gets **0**. The cap is then applied as
+   `min(cap, 1)` — raising `DETAIL_BUDGET_MAX_PER_CHAT` from 8 to 16 changed
+   nothing on production (05.12.2026: 63 chats, plain pool 36, 27 chats at 0).
+   Raising `DETAIL_BUDGET` to 180 (plain 90) turned the proportionate path back on:
+   no chat at 0 and the 31-item list went from ~31 cycles per round to ~16.
+   **Before touching either number, simulate the real chat-size shape** — `npm test`
+   does not catch a cap that never binds.
 
 ## Ask before irreversible actions
 
