@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { HELP, helpKeyboard, renderWatchlist, mainMenuKeyboard, mainReplyKeyboard, NO_LINK_PREVIEW, disableConfirmText, disableConfirmKeyboard, disabledText, renderMutedEvents, mutedEventsKeyboard, watchlistKeyboard, notificationKey, dayFromDateText, CALLBACK_DATA_TRUNCATED } from '../lib/menus.js';
+import { HELP, helpKeyboard, renderWatchlist, mainMenuKeyboard, mainReplyKeyboard, NO_LINK_PREVIEW, disableConfirmText, disableConfirmKeyboard, disabledText, renderMutedEvents, mutedEventsKeyboard, watchlistKeyboard, notificationKey, dayFromDateText, CALLBACK_DATA_TRUNCATED, watchLimitText } from '../lib/menus.js';
 import { listWatchItems, removeWatchItem, deactivateWatchItem, getWatchItem, miniAppUrl, miniAppConfigured, SOURCE_LABEL, deleteAllUserData, muteEventTitle, listMutedEvents, unmuteEvent, unmuteAllEvents } from '../lib/watch.js';
 import { addWatchItem } from '../lib/watch.js';
 import { sendFreshReplyKeyboard } from '../lib/reply.js';
@@ -327,6 +327,21 @@ export default async function (cb) {
     }
     if (!query) return;
     const res = await addWatchItem({ chatId, kind: 'query', source, query });
+    // Лимит подписок на чат: исходное сообщение с кнопками всё равно убираем,
+    // иначе человек будет жать «Везде/Афиша» и получать тот же отказ.
+    if (res?.limitReached) {
+      if (isEditable) {
+        try {
+          await api.deleteMessage({ chat_id: chatId, message_id: msgId });
+        } catch {
+          try {
+            await api.editMessageReplyMarkup({ chat_id: chatId, message_id: msgId, reply_markup: { inline_keyboard: [] } });
+          } catch { /* сообщение могло уже измениться/исчезнуть */ }
+        }
+      }
+      await sendFreshReplyKeyboard(chatId, watchLimitText(res));
+      return;
+    }
     const text = res?.duplicate
       ? `«${query}» уже есть в списке отслеживания.`
       : `✅ Слежу за запросом «${query}» (${SOURCE_LABEL[source] || source}).`;
