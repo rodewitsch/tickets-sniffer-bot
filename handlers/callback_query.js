@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import { HELP, helpKeyboard, renderWatchlist, mainMenuKeyboard, mainReplyKeyboard, NO_LINK_PREVIEW, disableConfirmText, disableConfirmKeyboard, disabledText, renderMutedEvents, mutedEventsKeyboard, watchlistKeyboard, notificationKey, dayFromDateText, CALLBACK_DATA_TRUNCATED, watchLimitText } from '../lib/menus.js';
-import { listWatchItems, removeWatchItem, deactivateWatchItem, getWatchItem, miniAppUrl, miniAppConfigured, SOURCE_LABEL, deleteAllUserData, muteEventTitle, listMutedEvents, unmuteEvent, unmuteAllEvents } from '../lib/watch.js';
+import { listWatchItems, removeWatchItem, getWatchItem, miniAppUrl, miniAppConfigured, SOURCE_LABEL, deleteAllUserData, muteEventTitle, listMutedEvents, unmuteEvent, unmuteAllEvents } from '../lib/watch.js';
 import { addWatchItem } from '../lib/watch.js';
 import { sendFreshReplyKeyboard } from '../lib/reply.js';
 import {
@@ -402,10 +402,16 @@ export default async function (cb) {
     // Владельца проверяем по chatId (FK в SQLite нет): чужая кнопка ничего не сделает.
     const item = Number.isFinite(watchId) ? await getWatchItem(chatId, watchId) : null;
 
-    // Ключ не пришёл в кнопке (длинное название) — восстанавливаем из карточки:
-    // заголовок и дата в ней те же, из которых notificationKey и строился.
-    // Редактировать карточку может только сам бот, поэтому её текст — наши данные.
-    if (!dedupeKey && data === `mute:${watchId}:${TRUNCATED_KEY}`) {
+    // Ключ не пришёл в кнопке — восстанавливаем из карточки: заголовок и дата
+    // в ней те же, из которых notificationKey и строился. Редактировать карточку
+    // может только сам бот, поэтому её текст — наши данные.
+    //
+    // Сюда же попадает ЛЕГАСИ-формат `mute:<id>` (без ключа): старые сообщения
+    // с такой кнопкой ещё живут в истории чатов. Раньше ниже они выключали ВСЮ
+    // позицию — так и выключилось слово «театр»: человек глушил один спектакль
+    // на старой карточке, а переставала работать подписка целиком. Теперь ключ
+    // восстанавливается из карточки, и глушится только само событие.
+    if (!dedupeKey) {
       try {
         const fromCard = dedupeKeyFromCard(cb.message?.caption || cb.message?.text || '');
         if (fromCard) dedupeKey = fromCard;
@@ -435,15 +441,19 @@ export default async function (cb) {
       return;
     }
 
-    // Легаси-формат `mute:<id>` из сообщений, отправленных до этого изменения.
-    await deactivateWatchItem(chatId, watchId);
+    // Ключ восстановить не удалось (карточка не наша или без даты). НИЧЕГО не
+    // меняем: лучше не заглушить, чем выключить подписку, которую человек не
+    // просил трогать, или заглушить не то событие. Раньше здесь стояло
+    // deactivateWatchItem — именно это и убило слово «театр».
     try {
       await api.editMessageReplyMarkup({ chat_id: chatId, message_id: msgId, reply_markup: { inline_keyboard: [] } });
     } catch { /* сообщение могло измениться */ }
-    const text = '🔕 Уведомления по этой позиции отключены.';
-    // Единственное подтверждение — сообщение со свежей reply-клавиатурой
-    // (свежий снапшот списка Mini App). Текст отдельным sendMessage не дублируем.
-    await sendFreshReplyKeyboard(chatId, text);
+    await api.sendMessage({
+      chat_id: chatId,
+      text: '🤔 Не удалось понять, о каком событии речь (сообщение старое).\n' +
+        '<i>Подписка НЕ отключена. Чтобы больше не получать именно это событие, нажмите кнопку под свежим уведомлением.</i>',
+      parse_mode: 'HTML',
+    });
     return;
   }
 
