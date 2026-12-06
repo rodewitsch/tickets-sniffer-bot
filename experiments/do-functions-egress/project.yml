@@ -21,12 +21,20 @@
 #     (так у официального sample-functions-nodejs-helloworld).
 #   • package.json рядом с функцией НЕ класть: «runtime type could not be
 #     determined».
+#
+# webSecure: защита web-действий. Ставит аннотацию require-whisk-auth:
+# запрос без заголовка X-Require-Whisk-Auth (или с чужим значением) получает
+# 401. Без него любой, кто знает URL, ходит через функции за твой счёт.
+# Значение берётся из env при деплое: ${PARSER_SECRET}
+# Бот присылает ту же строку в X-Require-Whisk-Auth (PARSER_SECRET /
+# FETCH_PROXY_SECRET, см. lib/sources/remote.js и lib/http.js).
 packages:
   - name: netprobe
     functions:
       - name: index
         runtime: 'nodejs:24'
         web: true
+        webSecure: "${PARSER_SECRET}"
         limits:
           timeout: 60000
   # Контрольная функция из официального образца: проверяет, жив ли вообще
@@ -43,6 +51,7 @@ packages:
       - name: index
         runtime: 'nodejs:24'
         web: true
+        webSecure: "${FETCH_PROXY_SECRET}"
         limits:
           timeout: 30000
   # Парсеры источников. Логика — из корневого lib/sources/*; модули копируются
@@ -53,15 +62,18 @@ packages:
       - name: afisha
         runtime: 'nodejs:24'
         web: true
+        webSecure: "${PARSER_SECRET}"
         limits:
           timeout: 30000
       - name: ticketpro
         runtime: 'nodejs:24'
         web: true
+        webSecure: "${PARSER_SECRET}"
         limits:
           timeout: 30000
       - name: bezkassira
         runtime: 'nodejs:24'
         web: true
+        webSecure: "${PARSER_SECRET}"
         limits:
           timeout: 30000

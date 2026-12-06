@@ -49,9 +49,14 @@ Expand-Archive "$env:TEMP\doctl.zip" -DestinationPath .
 | | |
 |---|---|
 | Label | `Tickets Bot Parser` |
-| ID | `fn-1f346050-edc3-4cc5-8f78-f0c2b59d4bb1` |
+| ID | `достаётся через doctl serverless namespaces list` |
 | Region | `fra1` |
-| API host | `https://faas-fra1-afec6ce7.doserverless.co` |
+| API host | `doctl serverless namespaces list` → поле `api_host` |
+
+> ID и api_host намеренно не записаны здесь: они эквивалентны адресу
+> открытого прокси, а закрытая функция без `webSecure` — это чужой трафик
+> за твой счёт. Получить: `doctl serverless namespaces list` (или `--url`
+> у функции). См. раздел «Безопасность».
 
 > Раньше функции лежали в namespace `PET Projects Statistics`
 > (`fn-297df797-…`). При переезде версии функций обнулились (0.0.1), URL
@@ -189,10 +194,92 @@ doctl serverless functions get netproxy/index --url
 ## Безопасность
 
 - `netproxy` — **открытый GET-прокси** по белому списку из двух доменов.
+  Если `webSecure` не включён, им может пользоваться кто угодно, кто знает URL.
   Ставить `webSecure` (заголовок `X-Require-Whisk-Auth`) и передавать значение
-  через `FETCH_PROXY_SECRET`.
+  через `FETCH_PROXY_SECRET` / `PARSER_SECRET`.
 - Белый список проверяется и в боте (`safeFetchUrl`), и в функции.
 - Только `https`, редиректы ограничены теми же хостами.
+
+### Как включить `webSecure`
+
+`webSecure` в DO Functions — это аннотация OpenWhisk **`require-whisk-auth`**
+(см. официальную документацию OpenWhisk, «Securing web actions»). Запрос
+принимается только с заголовком `X-Require-Whisk-Auth`, равным секрету;
+без заголовка или с чужим значением — **401 Not Authorized**.
+
+Проверка «включён ли»:
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" \
+  -H "X-Require-Whisk-Auth: wrong" "<netproxy-url>?url=https%3A%2F%2Fbycard.by"
+# 401 = защита включена, 200 = прокси открыт
+```
+
+**Способ 1 — `project.yml` (штатный для DO Functions).** Поле `webSecure`
+на функции добавляет аннотацию при деплое:
+
+```yaml
+  - name: netproxy
+    functions:
+      - name: index
+        runtime: 'nodejs:24'
+        web: true
+        webSecure: "${FETCH_PROXY_SECRET}"
+```
+
+Значение подставляется из env **в момент деплоя**, поэтому секрет передаётся
+переменной окружения, а не лежит в файле:
+
+```powershell
+# Windows
+$env:PARSER_SECRET = "<secret>"
+$env:FETCH_PROXY_SECRET = "<secret>"
+cd experiments\do-functions-egress
+..\..\doctl.exe serverless deploy .
+```
+
+```bash
+# Linux/macOS
+export PARSER_SECRET="<secret>"
+export FETCH_PROXY_SECRET="<secret>"
+cd experiments/do-functions-egress
+doctl serverless deploy .
+```
+
+**Способ 2 — `wsk` (generic OpenWhisk).** `wsk` ставится вместе с
+`doctl serverless install`; путь к нему — внутри установки среды. Точечно:
+
+```bash
+wsk action update <namespace>/netproxy/index --web true -a require-whisk-auth "<secret>"
+```
+
+> `doctl serverless functions update` **не существует** (в 2.11/2.14 есть только
+> `get`/`invoke`/`list`), а у `serverless deploy` нет флага `--web-secure` —
+> поэтому секрет задаётся в `project.yml` (способ 1) или аннотацией через `wsk` /
+> REST API (`PUT /api/v1/namespaces/_/actions/<name>?overwrite=true` с
+> `{"key":"require-whisk-auth","value":"<secret>"}` в `annotations`).
+
+После деплоя проверить той же `curl`-командой: должен быть **401**. Деплой
+**без** `webSecure` снимет аннотацию и вернёт прокси в открытое состояние —
+поэтому поле должно оставаться в `project.yml` постоянно.
+
+Затем на Droplet в `.env` (и в `docker-compose.yml`, иначе не подхватится):
+
+```
+PARSER_SECRET=<тот же секрет>
+FETCH_PROXY_SECRET=<тот же секрет>
+```
+
+`docker compose up -d`. Код уже умеет присылать `X-Require-Whisk-Auth`
+(`lib/sources/remote.js`, `lib/http.js`) — правок в коде не требуется.
+
+### Если нужно полностью отозвать доступ
+
+Сменить namespace (пересоздать функции) — старые URL перестанут существовать.
+Просто «перегенерировать секрет» недостаточно: открытый URL остаётся рабочим
+для тех, кто его уже знает, пока включён `webSecure` (с неверным токеном будет
+401). Так что `webSecure` — обязательный шаг, а смена namespace — уже
+дополнительная ротация.
 
 ## Что осталось (не сделано намеренно)
 
@@ -230,13 +317,14 @@ URL берутся так:
 doctl serverless functions get parser/afisha --url
 ```
 
-Актуальные URL (namespace `fn-1f346050-…`):
+Подставь в `.env` на сервере. Реальные адреса в репозиторий **не коммитим**:
+namespace и UUID живут только в `doctl` и `.env`.
 
 ```
-PARSER_URL_AFISHA=https://faas-fra1-afec6ce7.doserverless.co/api/v1/web/fn-1f346050-edc3-4cc5-8f78-f0c2b59d4bb1/parser/afisha
-PARSER_URL_TICKETPRO=https://faas-fra1-afec6ce7.doserverless.co/api/v1/web/fn-1f346050-edc3-4cc5-8f78-f0c2b59d4bb1/parser/ticketpro
-PARSER_URL_BEZKASSIRA=https://faas-fra1-afec6ce7.doserverless.co/api/v1/web/fn-1f346050-edc3-4cc5-8f78-f0c2b59d4bb1/parser/bezkassira
-FETCH_PROXY_URL=https://faas-fra1-afec6ce7.doserverless.co/api/v1/web/fn-1f346050-edc3-4cc5-8f78-f0c2b59d4bb1/netproxy/index
+PARSER_URL_AFISHA=https://<api-host>/api/v1/web/<namespace-id>/parser/afisha
+PARSER_URL_TICKETPRO=https://<api-host>/api/v1/web/<namespace-id>/parser/ticketpro
+PARSER_URL_BEZKASSIRA=https://<api-host>/api/v1/web/<namespace-id>/parser/bezkassira
+FETCH_PROXY_URL=https://<api-host>/api/v1/web/<namespace-id>/netproxy/index
 ```
 
 `lib/checker.js` содержит тонкие обёртки (`searchAfisha`, `fetchTicketproEventDetails`,
