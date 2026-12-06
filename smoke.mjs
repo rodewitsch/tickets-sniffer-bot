@@ -53,6 +53,7 @@ async function main() {
   for (const col of [
     'city_checks', 'city_probes_max', 'venue_quota_hit',
     'venue_crawl_time_truncated', 'venue_crawl_budget_truncated', 'venue_crawl_deferred',
+    'refill_source_skipped',
   ]) {
     assert.ok(cols.includes(col), `check_log has ${col} after migrations`);
   }
@@ -303,12 +304,13 @@ async function main() {
   await db.insert(checkLog).values({
     checked: 5, cityProbes: 3, cityChecks: 2, cityProbesMax: 3, venueQuotaHit: 1,
     venueCrawlTruncated: 2, venueCrawlTimeTruncated: 1, venueCrawlBudgetTruncated: 1,
-    venueCrawlDeferred: 1,
+    venueCrawlDeferred: 1, refillSourceSkipped: 4,
   }).run();
   const logRow = await db.select().from(checkLog).orderBy(desc(checkLog.id)).get();
   assert.equal(logRow.cityProbesMax, 3, 'city_probes_max persisted');
   assert.equal(logRow.venueCrawlBudgetTruncated, 1, 'venue_crawl_budget_truncated persisted');
   assert.equal(logRow.venueQuotaHit, 1, 'venue_quota_hit persisted');
+  assert.equal(logRow.refillSourceSkipped, 4, 'refill_source_skipped persisted');
 
   // Миграция 0013: блокировка бота пользователем. Две вещи проверяем отдельно:
   //   1) счётчик blocked_chat — отдельная колонка, а не error_items (иначе

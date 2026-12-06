@@ -1,0 +1,1 @@
+ALTER TABLE `check_log` ADD `refill_source_skipped` integer DEFAULT 0;

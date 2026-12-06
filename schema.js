@@ -298,6 +298,11 @@ export const checkLog = sqliteTable(
     // за сутки из 845 обновлялось 49.
     eventRefilled: integer('event_refilled').default(0),
     notifiedRefill: integer('notified_refill').default(0),
+    // Добор (refillStaleEvents) не отдал событие позиции ДРУГОГО источника.
+    // Не потеря и не ошибка — намеренная фильтрация: раньше afisha-площадка
+    // «Мир» становилась «владельцем» ticketpro-события, и карточка концерта
+    // с Дворца спорта была подписана «🔎 Найдено по площадке «Мир»».
+    refillSourceSkipped: integer('refill_source_skipped').default(0),
   },
   (t) => [
     index('idx_check_log_started').on(t.startedAt),
