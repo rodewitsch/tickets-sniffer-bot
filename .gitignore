@@ -20,3 +20,7 @@ __deployer__.zip
 # из корня проекта рядом с функцией — копии не должны попадать в git.
 experiments/do-functions-egress/packages/*/*/lib/
 experiments/do-functions-egress/packages/*/*/env.js
+# То же для общего каталога сборки: build.sh кладёт сюда копии lib/*.js и
+# lib/sources/*.js, которые лежат в git только в корне проекта.
+experiments/do-functions-egress/lib/*.js
+experiments/do-functions-egress/lib/sources/*.js
