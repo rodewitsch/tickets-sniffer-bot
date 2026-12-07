@@ -51,7 +51,11 @@ async function main(args) {
       const url = get('url');
       if (!url) return { statusCode: 400, body: { ok: false, error: 'url is required' } };
       const city = get('city') || null;
-      return { body: { ok: true, result: await lib.fetchAfishaCityAvailability(url, city) } };
+      // venueId — числовой id площадки, за которой следит позиция. Нужен, чтобы
+      // расписание события (в нём все кинотеатры города) не отдавало карточку
+      // чужого кинотеатра: подписка на «Мир» получала сеанс в «Киеве».
+      const venueId = get('venueId') || null;
+      return { body: { ok: true, result: await lib.fetchAfishaCityAvailability(url, city, null, venueId) } };
     }
 
     if (action === 'venue') {
