@@ -512,6 +512,18 @@ async function main() {
   // Без ключа события глушить нечего — кнопку не показываем.
   const kbNoKey = ticketKeyboard({ source: 'afisha', url: 'https://x' }, word.row.id);
   assert.ok(!kbNoKey.inline_keyboard.flat().some((b) => (b.callback_data || '').startsWith('mute:')), 'no mute button without an event key');
+  // Без id позиции кнопка ВСЁ РАВНО есть: владельца обработчик знает по chatId
+  // нажатия. Прод 09.12.2026: у чата без подписок карточки добора приходили
+  // только с «Купить билеты» — заглушить было нечем.
+  const kbNoId = ticketKeyboard({ source: 'afisha', url: 'https://x' }, null, keyShort);
+  const noIdBtn = kbNoId.inline_keyboard.flat().find((b) => (b.callback_data || '').startsWith('mute:'));
+  assert.ok(noIdBtn, 'mute button rendered without a watch id when the key is known');
+  assert.ok(noIdBtn.callback_data.startsWith('mute:0:'), 'callback_data falls back to id 0');
+  assert.equal(
+    Buffer.from(noIdBtn.callback_data.split(':')[2], 'base64url').toString('utf8'),
+    keyShort,
+    'callback_data still carries the event key without a watch id',
+  );
 
   // ── failStreak: счётчик текущего состояния, а не вечная отметина ──────────
   // В проде позиции показывали «71 падение подряд», хотя неделю не проверялись
