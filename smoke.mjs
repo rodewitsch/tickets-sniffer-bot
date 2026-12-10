@@ -221,11 +221,11 @@ async function main() {
       `match: «${q}» → «${title}» / «${venue}» / «${city}»`,
     );
   }
-  // Описание — отдельная стадия: нет текста ⇒ не отбрасываем (fail-open),
-  // есть текст и не совпал ⇒ отбрасываем.
+  // Описание — отдельная стадия: совпадением считается только ПРОЧИТАННЫЙ текст
+  // (пустое описание = проверить нечем → отбрасываем, иначе фильтр выключен).
   const noDesc = { title: 'Чужое событие', venue: '', city: '' };
-  assert.equal(strictTextMatches('Элджернона', noDesc, { descriptionStage: true }), true, 'missing description → keep');
-  assert.equal(strictTextMatches('Элджернона', noDesc, { descriptionStage: true, description: '' }), true, 'empty description → keep');
+  assert.equal(strictTextMatches('Элджернона', noDesc, { descriptionStage: true }), false, 'missing description → drop');
+  assert.equal(strictTextMatches('Элджернона', noDesc, { descriptionStage: true, description: '' }), false, 'empty description → drop');
   assert.equal(strictTextMatches('Элджернона', noDesc, { descriptionStage: true, description: 'совсем другой текст' }), false, 'description mismatch → drop');
   assert.equal(strictTextMatches('Элджернона', noDesc, { descriptionStage: true, description: 'спектакль «Цветы для Элджернона»' }), true, 'description match → keep');
 
