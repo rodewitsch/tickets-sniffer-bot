@@ -214,9 +214,24 @@ Compose (`bot`, `cron`, `web`/Caddy).
   (`feat:`, `fix:`, `refactor:`, `chore:`, `docs:`, `test:`, `ci:`, etc.), e.g.
   `fix: refresh mini app watch list after delete`. Never write commit messages in
   Russian — project UI/docs are in Russian, but commit messages must be English.
+- **Сверка «запрос → событие» — только `lib/match.js` (`strictTextMatches`).**
+  Старый `textMatchesQuery` (lib/util.js) считал совпадением ЛЮБОЙ токен как
+  ПОДСТРОКУ в склейке «название + площадка + город + слаг», поэтому город в
+  скобках подписки пропускал любое событие этого города: прод 09.12.2026
+  «Цветы для Элджернона (Минск)» → «Еврейское счастье» из другого театра.
+  Новое правило: ВСЕ значимые слова (≥4 симв., иначе ≥2) по границам слов со
+  стеммингом и транслитом, **город — фильтр, а не доказательство**, скобки
+  отбрасываются только как подсказка города (`(Малая сцена)` — обязательные
+  слова). Правила закреплены таблицей из 39 кейсов в `smoke.mjs` — не «упрощай»
+  их обратно в подстроку. Файл копируется в DO Functions скриптом
+  `experiments/do-functions-egress/lib/build.cmd` (забыть — фикс не доедет).
+- **Добор (`refillStaleEvents`) берёт получателей ПО ПРОИСХОЖДЕНИЮ.** Позиция-
+  событие сверяется по слагу ссылки (`eventSlug`, хосты у одного события разные),
+  ключевик/площадка — тем же строгим матчером, а ветка «чат уже получал событие»
+  использует `notifications.watch_item_id` (миграция `0026`). Брать «любую
+  позицию чата» нельзя: 09.12.2026 это прислало чужое событие по новой дате.
 
 ## Polling budget (do not undo)
-
 `DETAIL_BUDGET` (180, обычных 90) is split: half is reserved for venues (`VENUE_BUDGET_RESERVE`),
 the rest is the "plain pool" shared by watch items. Three rules keep it fair —
 each was added after production showed starved subscriptions:

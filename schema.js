@@ -127,6 +127,12 @@ export const notifications = sqliteTable(
     id: integer('id').primaryKey({ autoIncrement: true }),
     chatId: integer('chat_id').notNull(),
     eventId: integer('event_id'),
+    // Какая ПОЗИЦИЯ принесла событие ("происхождение"). Без этого поля добор
+    // (refillStaleEvents) не мог отличить «чат получает событие, потому что оно
+    // ещё в его подписке» от «когда-то получил и больше не следит» — и 09.12.2026
+    // прислал „Еврейское счастье“ подписчику «Цветов для Элджернона».
+    // NULL — строки, записанные до миграции 0026: происхождение неизвестно.
+    watchItemId: integer('watch_item_id'),
     dedupeKey: text('dedupe_key').notNull(),
     sentAt: integer('sent_at').default(sql`(unixepoch())`),
   },
@@ -303,6 +309,10 @@ export const checkLog = sqliteTable(
     // «Мир» становилась «владельцем» ticketpro-события, и карточка концерта
     // с Дворца спорта была подписана «🔎 Найдено по площадке «Мир»».
     refillSourceSkipped: integer('refill_source_skipped').default(0),
+    // Добор не отдал событие, потому что ни одна позиция чата с ним не связана
+    // (проверка названия/слайда/URL). Отличает «нечего доставлять» от «всё отправили»:
+    // рост счётчика = фильтр слишком строгий, ноль при падении уведомлений — наоборот.
+    refillUnrelatedSkipped: integer('refill_unrelated_skipped').default(0),
   },
   (t) => [
     index('idx_check_log_started').on(t.startedAt),

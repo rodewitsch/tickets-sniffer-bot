@@ -19,7 +19,7 @@ if "%TARGET%"=="" (
 
 if not exist "%TARGET%\lib\sources" mkdir "%TARGET%\lib\sources"
 
-for %%f in (util.js cities.js jsonld.js normalize.js config.js http.js) do (
+for %%f in (util.js cities.js jsonld.js normalize.js config.js http.js match.js) do (
   copy /Y "%REPO_ROOT%lib\%%f" "%TARGET%\lib\%%f" >nul
 )
 REM env.js — рядом с lib/, а не внутри: так его ждёт ../env.js из config.js

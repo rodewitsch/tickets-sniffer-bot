@@ -16,7 +16,7 @@ REPO_ROOT="$(cd "$HERE/../../.." && pwd)"
 
 mkdir -p "$HERE/sources"
 
-for f in util.js cities.js jsonld.js normalize.js config.js http.js; do
+for f in util.js cities.js jsonld.js normalize.js config.js http.js match.js; do
   cp "$REPO_ROOT/lib/$f" "$HERE/$f"
 done
 

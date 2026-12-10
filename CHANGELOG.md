@@ -14,6 +14,20 @@ All notable changes to this project will be documented in this file. See [standa
   `feedback` table, arrive with a “✏️ Ответить” button, and the owner's reply
   (text, photo or document) is delivered to the author by the bot
 
+### Bug Fixes
+
+* stop delivering events unrelated to the tracked keyword: matching now lives in
+  `lib/match.js` — every significant word must match by word boundary (stemming,
+  translit), the event city is a filter instead of a free pass, and parenthesis
+  groups are only dropped when they are a city/stop-word hint. Ticketpro search
+  (name + description stages) and BezKassira use it, the afisha verification
+  shares the same rules. The ticketpro description stage is now fail-open
+* `refillStaleEvents` no longer re-notifies chats whose subscriptions are
+  unrelated: recipients are resolved per item (`kind='event'` by event slug,
+  keyword/venue by the strict matcher), and the “already notified” branch uses
+  `notifications.watch_item_id` provenance instead of any item of the chat
+  (`check_log.refill_unrelated_skipped` shows what it suppressed)
+
 ## 0.2.0 (2026-09-02)
 
 

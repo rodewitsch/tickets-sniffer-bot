@@ -22,6 +22,7 @@ const {
 } = await import('./lib/menus.js');
 const { venueCityFromSlug, citySlugFrom, cityLabel } = await import('./lib/cities.js');
 const { matchesQueryTokens, translitRu } = await import('./lib/util.js');
+const { strictTextMatches, eventSlug } = await import('./lib/match.js');
 const { reportPeriodEndSec, msUntilNextMinsk, formatReport } = await import('./lib/stats.js');
 const { record, resetBudgetStats, snapshotBudgetStats } = await import('./lib/budget.js');
 
@@ -166,6 +167,74 @@ async function main() {
   assert.equal(matchesQueryTokens('Бельведер', 'Belvedere'), true, 'venue name translit match');
   assert.equal(matchesQueryTokens('Театр кукол', 'Театр эстрады'), false, 'venue name false positive rejected');
   assert.equal(translitRu('Молодёжный театр'), 'molodezhnyi teatr', 'translit of venue name');
+
+  // Строгий матчер «запрос → событие» (lib/match.js). Это регрессия прода
+  // 09.12.2026: подписка «Цветы для Элджернона (Минск)» получила «Еврейское
+  // счастье» из другого театра — слабый матчер пропускал карточку по одному
+  // городу. Каждая строка — зафиксированное решение, менять только осознанно.
+  const M = [
+    // [запрос, title, venue, city, slug, ожидание]
+    ['Цветы для Элджернона (Минск)', 'Еврейское счастье', 'БГ музыкальный театр', 'Минск', '', false],
+    ['Цветы для Элджернона (Минск)', 'Цветы для Элджернона', 'БГ молодежный театр', 'Минск', '', true],
+    ['imperial orchestra', 'Imperial Orchestra. Новый год в Хогвартсе', '', 'Минск', '', true],
+    ['imperial orchestra', 'Концертная программа Music of Ludovico Einaudi', '', 'Минск', 'solisty-imperial-orchestra', true],
+    ['Цирк', 'Белгосцирк. Новогоднее шоу', 'Белорусский государственный цирк', 'Минск', '', true],
+    ['Цирк', 'Белгосцирк. Новогоднее шоу', '', 'Минск', '', true],
+    ['Мир', 'Мир', 'Кинотеатр Мир', 'Минск', '', true],
+    ['Мир', 'Мировой джаз', '', 'Минск', '', false],
+    ['Белгосцирк', 'Белгосцирк. Новогоднее шоу', '', 'Минск', '', true],
+    ['Цирк белгосцирк', 'Белгосцирк. Новогоднее шоу', '', 'Минск', '', true],
+    ['Главная елка страны', 'Главная ёлка страны', 'Дворец Республики', 'Минск', '', true],
+    ['Главная елка страны', 'Ёлки страны', '', 'Минск', '', true],
+    ['Новогодний концерт', 'Новогодний концерт', 'Дворец Республики', 'Минск', '', true],
+    ['Новогодний концерт', 'Белгосцирк. Новогоднее шоу', 'БГ цирк', 'Минск', '', false],
+    ['Новогодний', 'Новогоднее шоу', '', 'Минск', '', true],
+    ['Дворец республики', 'Новогодний концерт', 'Дворец Республики', 'Минск', '', true],
+    ['Цирк что еового', 'Белгосцирк. Новогоднее шоу', 'БГ цирк', 'Минск', '', false],
+    ['Только минск', 'Еврейское счастье', 'БГ музыкальный театр', 'Минск', '', true],
+    ['Цирк минск', 'Белгосцирк. Новогоднее шоу', 'БГ цирк', 'Минск', '', true],
+    ['Белорусский государственный молодежный театр', 'Цветы для Элджернона', 'БГ молодёжный театр', '', '', true],
+    ['Белорусский государственный молодежный театр', 'Еврейское счастье', 'БГ музыкальный театр', '', '', false],
+    ['Белорусский государственный молодежный театр (Малая сцена)', 'Тётки', 'БГ молодёжный театр (Малая сцена)', '', '', true],
+    ['Белорусский государственный молодежный театр (Малая сцена)', 'Цветы для Элджернона', 'БГ молодёжный театр', '', '', false],
+    ['дом и я', 'Еврейское счастье', 'БГ музыкальный театр', 'Минск', '', false],
+    ['кот пёс', 'Мир', 'Кинотеатр Мир', '', '', false],
+    ['3D', 'Волшебное шоу 3D', '', '', '', true],
+    ['ХК Ястребы', 'ХК Ястребы', '', '', '', true],
+    ['Linkin Park', 'Linkin Park. Концерт', '', '', '', true],
+    ['Music of Ludovico Einaudi', 'Концертная программа Music of Ludovico Einaudi', '', '', '', true],
+    ['Кай и Герда: Путешествие к снежной королеве', 'Кай и Герда. Путешествие к Снежной королеве', 'БГ молодёжный театр', '', '', true],
+    ['Кай и Герда: Путешествие к снежной королеве', 'Путешествие к Снежной королеве', '', '', '', false],
+    ['театр', 'Театральный капустник', 'Филармония', '', '', true],
+    ['опера', 'Оператор', 'Кинотеатр Октябрь', '', '', true],
+    ['Минск', 'Что угодно', '', 'Минск', '', true],
+    ['Минск', 'Гомельская драма', '', 'Гомель', '', false],
+    ['Тётки', 'Тётки', 'БГ музыкальный театр', '', '', true],
+    ['тетки', 'Тётки', 'БГ музыкальный театр', '', '', true],
+    ['Белорусский государственный музыкальный театр', 'Тётки', 'БГ музыкальный театр', '', '', true],
+    ['Белорусский государственный музыкальный театр', 'Цветы для Элджернона', 'БГ молодёжный театр', '', '', false],
+  ];
+  for (const [q, title, venue, city, slug, want] of M) {
+    assert.equal(
+      strictTextMatches(q, { title, venue, city, slug }),
+      want,
+      `match: «${q}» → «${title}» / «${venue}» / «${city}»`,
+    );
+  }
+  // Описание — отдельная стадия: нет текста ⇒ не отбрасываем (fail-open),
+  // есть текст и не совпал ⇒ отбрасываем.
+  const noDesc = { title: 'Чужое событие', venue: '', city: '' };
+  assert.equal(strictTextMatches('Элджернона', noDesc, { descriptionStage: true }), true, 'missing description → keep');
+  assert.equal(strictTextMatches('Элджернона', noDesc, { descriptionStage: true, description: '' }), true, 'empty description → keep');
+  assert.equal(strictTextMatches('Элджернона', noDesc, { descriptionStage: true, description: 'совсем другой текст' }), false, 'description mismatch → drop');
+  assert.equal(strictTextMatches('Элджернона', noDesc, { descriptionStage: true, description: 'спектакль «Цветы для Элджернона»' }), true, 'description match → keep');
+
+  // Слаг события одинаков у всех адресов одного события (хосты/разделы разные).
+  assert.equal(eventSlug('https://24afisha.by/ru/minsk/event/tsvety-dlya-eldzhernona-4'), 'tsvety-dlya-eldzhernona-4', 'slug from 24afisha url');
+  assert.equal(eventSlug('https://bycard.by/afisha/minsk/event/tsvety-dlya-eldzhernona-4'), 'tsvety-dlya-eldzhernona-4', 'slug from bycard url');
+  assert.equal(eventSlug('tsvety-dlya-eldzhernona-4@minsk'), 'tsvety-dlya-eldzhernona-4', 'slug from afisha uid');
+  assert.equal(eventSlug('https://ticketpro.by/ru/event/evrejskoe-schate'), 'evrejskoe-schate', 'slug from ticketpro url');
+  assert.equal(eventSlug('https://bezkassira.by/teatr-224983/'), 'teatr-224983', 'slug from bezkassira url');
 
   // Нормализация города: метка/написание → слаг. Нужна, потому что источники
   // отдают город по-разному («Минск» у ticketpro/bezkassira, «minsk» у афиши).
