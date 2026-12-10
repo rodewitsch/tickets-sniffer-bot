@@ -2,12 +2,14 @@
 
 Orientation for AI coding assistants (and humans) working in this project.
 Auto-loaded by Claude Code, Cursor, and similar tools — keep it short and true.
+Written in English; Russian strings quoted in «…» are real UI/log literals.
 
 ## What this project is
 
 A **Telegram Mini App bot** that watches ticket sites (**24afisha.by**,
-**bycard.by** — one backend — and **ticketpro.by**) and notifies a user when
-tickets for a tracked keyword/event/venue go on sale, with preview and a buy link.
+**bycard.by** — one backend — and **ticketpro.by**, plus **bezkassira.by**) and
+notifies a user when tickets for a tracked keyword/event/venue go on sale, with a
+preview and a buy link.
 
 It's a plain **Node.js** app (hosted on a DigitalOcean Droplet). A small HTTP
 server (`server.js`) receives Telegram webhooks, routes updates to `handlers/*`,
@@ -36,214 +38,219 @@ Compose (`bot`, `cron`, `web`/Caddy).
 ## Rules that bite
 
 - **Relative imports only** (no bare `sdk`/`schema`/`lib` specifiers — that was the
-  old Telegram Serverless style, removed). Each module imports its neighbours with
-  `./`/`../` and a `.js` extension.
+  old Telegram Serverless style, removed; do not bring it back). Each module imports
+  its neighbours with `./`/`../` and a `.js` extension.
   - ✅ `import db from '../db.js'` / `import { users } from '../schema.js'`
 - **All `db` calls are async** (Drizzle `db`). `db.select()...all()/get()`, `db.insert()...returning()`, `db.update()...run()`, `db.delete()...run()`.
 - `db.js` exports `db` (default) and the operators `eq/and/desc/sql` (named). Import operators from there or from `drizzle-orm`.
 - `api` lives in `api.js` (separate from `db.js`). Import it from wherever you need
   to call Telegram.
 - **No foreign keys** in SQLite — enforce integrity in app code.
-- **Город у позиций слежения**: `watch_items.city` = slug (`brest`), `'all'` (все города)
-  или NULL (город из URL события). События 24afisha живут по одному URL на город
-  (`/ru/<город>/event/<slug>`), расписание/наличие в городах может различаться.
-- **Наличие по городу (afisha)** берётся из schedule API, а не из JSON-LD:
-  `GET api.24afisha.by/api/v2/schedule/events/<числовой-id события>?cityId=<N>` →
-  `data[0].objects[].sessions[].isSaleOpen`. Список городов: `GET /api/v2/cities` (slug→id).
-  Кино размечено JSON-LD как `Movie` (без offers/location) — JSON-LD там бесполезен.
-  **Без `&time=<unix начала сегодняшнего дня>&ignoreEndTime=1` API отдаёт ТОЛЬКО
-  сегодняшние сеансы** — так расписание грузит сам сайт (`/_nuxt/…js`, `loadSh`). С
-  ними приходят все сеансы от указанного времени (обычно 2–3 дня вперёд) — это
-  единственный способ показать в карточке несколько дат.
-- **Сколько билетов осталось — сайты НЕ отдают.** Проверено: у сеанса афиши есть
-  только `dateStr/timeStr/minPrice/maxPrice/isSaleOpen/isBooking/tags` (в тегах лишь
-  `2D` и `Продано` = id 51), карта зала — закрытый AJAX (`Invalid owner! Access denied`),
-  у ticketpro `/api/events/<id>/tickets|seats` → 404, у BezKassira `plan.freeHall = 0`.
-  Поэтому в карточке показываем ДАТЫ, на которые билеты уже есть (`extraDates`,
-  строка «🗓 Билеты есть и на: 23.11 · 24.11»), а не количество. Не обещай пользователям
-  количество мест.
-- **Площадки (afisha)**: старые страницы площадок `/ru/<city>/events/<slug>` «битые»
-  (title «Билеты в undefined», событий нет) — не скрапить. Рабочая публичная страница —
-  `/ru/object/<slug>`; её данные: `GET /api/v3/pages/objects/<slug>?cityId=0&lang=ru&slug=true&jsonld=0`
-  → `object` (id/name/slug/cityId) + `more[]` (мероприятия театра/концертов с
-  `sessions[].isSaleOpen`). Киносеансы лежат отдельно: `GET /api/v2/schedule/objects/<числовой-id>`
-  → `data[0].events[]` (тоже `sessions[].isSaleOpen`). Чекер объединяет оба источника
-  (у кино `more[]` пуст, у театра `events[]` пуст). Ссылка площадки — `/ru/object/<slug>`.
-  См. `fetchAfishaVenue(Events)` / `afishaVenueListingUrl` в `lib/sources/afisha.js`.
-  Одноимённые площадки различаются городом (он зашит в slug/id), а не выбором города вручную.
-- **Битые страницы событий (afisha)**: часть страниц `/ru/<city>/event/<slug>` на 24afisha.by
-  падает в SSR — HTTP 500, «Server error» (напр. `idioty-2`; причина в серверном рендере
-  отзывов: `TypeError: Cannot read property '200x200' of undefined`). Через клиентскую
-  навигацию (поиск на сайте) та же страница открывается. Лечится подменой на bycard.by
-  (общий бэкенд, страница всегда открывается): `afishaWorkingEventUrl(url)` в
-  `lib/sources/afisha.js` (проверка кэшируется) — применяется при добавлении события
-  (`lib/webapp.js`), в уведомлениях (`notifyIfDue` в `lib/checker.js`) и в позиции
-  (`checkEventItem`). В мини-приложении «Открыть» у событий ведёт на bycard.by.
-- **Afisha `events.uid` — city-aware**: `'<slug>@<city>'` (образует `afishaUidForCity`).
-  Одно событие кэшируется отдельно по городам.
-- **Сервер**: есть служебный эндпоинт `GET /api/event-cities?url=…` (CORS) для выбора
-  городов события в мини-приложении; хост URL валидируется (SSRF-защита).
-- Schema lives in `schema.js` (Drizzle `sqliteTable`). After editing schema run `npm run db:generate` (`drizzle-kit generate`), then `npm run migrate` to apply. `server.js` also applies migrations at startup.
-- **Площадки из поиска — через очередь `venue_queue`**, а не «обходом на месте».
-  Ключевики только ставят площадки в очередь (`enqueueVenue`), обход делает
-  `runVenueCrawl()` в `runCheck` ПОСЛЕ цикла позиций (иначе свежие кандидаты ждали бы
-  следующий цикл). `dueAt` — срок следующего обхода по срочности событий
-  (`venueIntervalMs`), `cursor` — продолжение длинной сетки. Один URL обходится ОДИН
-  раз за проход, уведомления уходят всем позициям, чей поиск его нашёл.
-  Не зажимай `dueAt` в `Math.max(now, …)` — ломает приоритет очереди.
-  Старый `venueQueryCache` (Map в памяти) удалён: он давал 1296 «пропусков» на 85 обходов.
-  **Город получателя проверяется ПЕРЕД отправкой** (`crawlRecipientWantsCity` в
-  `lib/checker.js`): в `venue_queue` города нет, он берётся из `watch_items` (кэш на
-  цикл). Без этой сверки гомельский спектакль «451 градус по Фаренгейту» ушёл по
-  минской подписке на «Театр»: город фильтровался только при постановке площадки в
-  очередь — по slug, а у площадок без города в slug проверка не срабатывала.
-  Само сравнение городов — ОДНА функция `cityMatchesWatch(watchCity, ev)` в
-  `lib/cities.js` (слаг города события → сегмент URL `/ru/<city>/event/…` → метка
-  города в названии площадки; ничего не известно — не фильтруем). Не копируй
-  `normText(ev.city) !== normText(cityLabel(city))` в новые места: именно копии
-  разошлись, и обход площадок остался без проверки. Пропуск считается в
-  `check_log.venue_city_skipped` (не «потеря» и не ошибка — намеренная фильтрация).
-- **Площадку опознаём по числовому id, а не по slug.** Сайт переименовывает slug'и
-  (`332-zasluzhennyj-kollektiv-…` → `332-belorusskij-…-bolshoj-zal`), а `id` в начале
-  slug'а неизменен. `resolveAfishaVenueUrl` сначала ищет тот же `id`, и только потом —
-  по названию. Если поиск по полному названию пуст (зал в названии сайта зовётся иначе:
-  «(Малая сцена)» vs «(Малый зал)»), повторяем без уточнения в скобках: по названию
-  театра находятся все залы, и нужный опознаётся по `id`. Одинаковый счёт у залов
-  ОДНОГО театра (`id` совпадает) — не «неоднозначность», ссылку чиним.
-- **Площадка в карточке — из обхода этой площадки, а не из строки `events`.**
-  В `events` одна строка на событие (`<slug>@<город>`), а фильм идёт в десятках
-  залов: `venue` в строке — тот, что записал последний путь (`nearSession` из
-  `pages/events` = ближайший сеанс, часто чужой кинотеатр). Поэтому и
-  `known.onSale`-путь (`checkVenueItem`), и обход очереди (`runVenueCrawl`)
-  собирают карточку из данных СВОЕЙ площадки, сверяя `known.venue` через
-  `sameVenueRow`. Сверка — по НАЗВАНИЮ, не по числовому id: у «Мира» id в слаге
-  нет (`kinoteatr-mir-minsk`), и условие «есть id → сверяем» отключало проверку
-  целиком (прод 10.12.2026: подписка на «Мир» получила «Комсомолец»).
-- **Заблокировавший бота чат — это НЕ ошибка, а повод удалить его данные.**
-  Telegram отвечает 403 «Forbidden: bot was blocked by the user» на каждую отправку.
-  Раньше это роняло позицию и поднимало `errorItems`: в проде два таких чата давали
-  216 «ошибок» в сутки (все 356 `item.failed` за 3 дня — это 403), и в отчёте горел 🔴.
-  Сначала это заменили пометкой `users.blocked_at` (позиции не проверяются), но пометка
-  не решала главного: 405 позиций трёх чатов оставались в базе и каждый цикл писали
-  «пропущено из-за блокировки», жили в `staleItems` и выглядели мёртвыми подписками.
-  Поэтому `markChatBlocked()` в `lib/delivery.js` теперь вызывает `deleteAllUserData()`.
-  Подписки того, кто заблокировал бота, ему не нужны, а в метриках — только шум.
-  Если он вернётся и напишет боту, `handlers/message.js` заведёт его заново
-  (`insert ... onConflictDoUpdate`) и снимет `blockedAt`, если он там остался.
-- **`resultsTruncated` разбит по источникам.** `MAX_RESULTS_PER_QUERY` (10) обрезает
-  выдачу поиска, но цена разная: у «афиши» найденные площадки уходят в `venue_queue`
-  с `dueAt` и обходятся позже (`notifyFromAfishaVenues`), а у ticketpro/bezkassira
-  добора нет — хвост теряется по-настоящему. В отчёте ⚠️ — только для потерь;
-  обрезание «афиши» — ℹ️. Не путай суммарный `resultsTruncated` (старые строки
-  `check_log`) с разрезанными колонками.
-  **С 2026-11-22 хвост не теряется вовсе**: окно выдачи СДВИГАЕТСЯ от цикла к циклу
-  (`rotationWindow` в `lib/search-cache.js`, курсор на пару «источник + запрос» в
-  памяти процесса), за `ceil(len/10)` циклов проверяется вся выдача. Размер окна при
-  этом НЕ вырос — нагрузка на сайты та же. НЕ возвращай `slice(0, MAX_RESULTS_PER_QUERY)`:
-  именно он давал 325–380 непроверенных результатов в сутки. Счётчики
-  `searchWindowRotated` / `searchWindowFull` (`check_log`, миграция `0018`) показывают,
-  что ротация реально идёт.
-- **«� Больше не уведомлять» глушит СОБЫТИЕ, а не подписку.** Под словом «театр»
-  лежат десятки спектаклей, поэтому кнопка под карточкой пишет строку в
-  `muted_events` (ключ — `dedupeKey`, та же единица, что у антидубля:
-  `ev:<название>:<день>`), а `watch_items` не трогает. `notifyIfDue` проверяет
-  `isMuted()` до запроса страницы события. Заглушка действует на чат целиком, а
-  не на позицию: событие не придёт, даже если его нашла другая подписка того же
-  чата. Обратный путь — экран «🔕 Заглушённые события» (`muted:list` / `muted:un:<id>`
-  / `muted:clear`), иначе заглушённое не вернуть. Старый формат `mute:<id>` из уже
-  отправленных сообщений остаётся рабочим (деактивация позиции) — не ломать его.
-  **Ключ должен быть стабильным.** Раньше день события брался только из `startsAt`,
-  а у событий «афиши» из расписания он был `null` (дата есть только текстом) —
-  ключ получался `ev:<название>:nodate`, а кнопка восстанавливала настоящий день из
-  карточки: заглушка «не находила» событие и оно приходило снова. Теперь день
-  считает ОДНА функция — `notificationKey`/`dayFromDateText` в `lib/menus.js`
-  (`startsAt`, иначе `dateText` как UTC+3); `dedupeKeyFromCard` в
-  `handlers/callback_query.js` использует её же, без своей арифметики. Для дебага
-  (CHECK_LOG_LEVEL=debug) чекер пишет `mute.hit` и `mute.near-miss` (событие
-  доставлено, но у чата есть заглушки на тот же день — вероятный промах ключа).
-- **Заглушку автоудаляем ТОЛЬКО через месяц без срабатывания.** Проверка `isMuted()`
-  перед отправкой (`notifyIfDue` в `lib/checker.js`) при каждом перехвате пишет
-  `muted_events.last_hit_at`. `sweepMutedEvents()` в `lib/watch.js` (раз в сутки из
-  `runCheck` через `sweepMutedEventsDaily`) удаляет строку, если `last_hit_at` (для
-  старых строк — `muted_at`) старше 30 дней (`MUTED_IDLE_DAYS`). Живое событие,
-  которое пытается прийти и снова глушится, держит строку вечно.
-  **Состояние события на сайте (`onSale`, `startsAt`, наличие в `events`) на удаление
-  НЕ влияет** — раньше три такие эвристики снимали заглушку раньше месяца, событие
-  возвращалось в уведомления, и человек глушил его повторно. Не возвращай их.
-- **Обращение владельцу хранится в БД, а не только в сообщении.** «✍️ Сообщить
-  об ошибке / пожелание» → `feedbackSession` → `handlers/message.js` пишет строку
-  в `feedback` (`saveFeedback`) и шлёт карточку в `STATS_CHAT_ID` с кнопкой
-  «✏️ Ответить» (`fb:reply:<id>`). Раньше текст просто уходил сообщением без id —
-  ответить на него было некому, и владелец писал человеку лично.
-  `fb:reply:` включает режим ответа (`meta.feedbackReplyTo`, а не память модуля:
-  переживает перезапуск), следующий апдейт владельца перехватывает
-  `lib/feedback-bridge.js` ПЕРВЫМ в `handlers/message.js` (текст/фото/документ) и
-  отправляет ответ автору через `sendFeedbackReply`. Себя владелец узнаёт по
-  `chatId === STATS_CHAT_ID`; в остальных чатах `fb:*` игнорируются.
-  Ответ уходит человеку от бота с цитатой вопроса. `deleteAllUserData()` удаляет
-  и `feedback` этого чата: «стереть всё» включает переписку.
-- **«🚪 Отключить бота» — удаление, а не отписка.** Живёт в разделе «Помощь»  (`helpKeyboard()`, кнопка `account:disable`), а НЕ отдельной reply-кнопкой под
-  полем ввода: редкое необратимое действие не должно попадаться под палец.
-  `deleteAllUserData()` в
-  `lib/watch.js` стирает `venue_queue` (строки чата И строки его позиций — иначе
-  остаются «сироты», которые обходят вечно), `watch_items`, `notifications`,
-  `muted_events` и `users`. `events` НЕ трогаем: это общий справочник по сайтам,
-  а не данные пользователя. Удаление необратимо, поэтому в чате всегда две
-  ступени: кнопка (`account:disable`) → подтверждение с числом позиций →
-  `account:disable:yes`. `:no` возвращает обычный экран и НИЧЕГО не удаляет. После
-  удаления шлём `remove_keyboard: true`, чтобы кнопки не остались у того, кто
-  просил стереть данные. Текст кнопки живёт в константе `DISABLE_BUTTON` и
-  используется в inline-кнопке справки и как подпись `/stop`; reply-кнопкой его
-  больше не шлём (старые сообщения с ней Telegram обрабатывает как текст —
-  `handlers/message.js` по-прежнему узнаёт нажатие по тексту).
-
-- **Сервер (Droplet) — диск всего 8.7 ГБ и он ЗАБИВАЛСЯ до 100%** (`/var/lib/containerd`
-  копит старые образы после деплоя; симптом — `docker cp`/`scp`: `no space left on device`,
-  в логах `gc failed`). При работе на сервере сначала `df -h /`, при нехватке —
+- **Watch-item city**: `watch_items.city` is a slug (`brest`), `'all'` (every city)
+  or NULL (the city comes from the event URL). 24afisha events live at one URL per
+  city (`/ru/<city>/event/<slug>`), and schedules/availability may differ per city.
+- **City availability (afisha)** comes from the schedule API, not from JSON-LD:
+  `GET api.24afisha.by/api/v2/schedule/events/<numeric event id>?cityId=<N>` →
+  `data[0].objects[].sessions[].isSaleOpen`. City list: `GET /api/v2/cities` (slug→id).
+  Cinemas are marked up in JSON-LD as `Movie` (no offers/location), so JSON-LD is
+  useless there. **Without `&time=<unix start of today>&ignoreEndTime=1` the API
+  returns ONLY today's sessions** — that is exactly how the site loads its schedule
+  (`/_nuxt/…js`, `loadSh`). With them it returns every session from the given time
+  (usually 2–3 days ahead) — the only way to show several dates on one card.
+- **Ticket counts are NOT exposed by the sites.** Verified: an afisha session only
+  carries `dateStr/timeStr/minPrice/maxPrice/isSaleOpen/isBooking/tags` (tags are just
+  `2D` and `Продано` = id 51), the hall map is a private AJAX call (`Invalid owner! Access denied`),
+  ticketpro `/api/events/<id>/tickets|seats` → 404, BezKassira `plan.freeHall = 0`.
+  That is why the card lists the DATES that have tickets (`extraDates`, the line
+  «🗓 Билеты есть и на: 23.11 · 24.11») instead of a number. Never promise users seat counts.
+- **Venues (afisha)**: the old venue pages `/ru/<city>/events/<slug>` are broken
+  (title «Билеты в undefined», no events) — do not scrape them. The working public
+  page is `/ru/object/<slug>`; its data: `GET /api/v3/pages/objects/<slug>?cityId=0&lang=ru&slug=true&jsonld=0`
+  → `object` (id/name/slug/cityId) + `more[]` (theatre/concert events with
+  `sessions[].isSaleOpen`). Cinema sessions live separately: `GET /api/v2/schedule/objects/<numeric id>`
+  → `data[0].events[]` (also `sessions[].isSaleOpen`). The checker merges both sources
+  (cinemas have an empty `more[]`, theatres an empty `events[]`). Venue link: `/ru/object/<slug>`.
+  See `fetchAfishaVenue(Events)` / `afishaVenueListingUrl` in `lib/sources/afisha.js`.
+  Same-named venues differ by the city baked into their slug/id, not by a manual city choice.
+- **Broken event pages (afisha)**: some `/ru/<city>/event/<slug>` pages fail during
+  SSR — HTTP 500, «Server error» (e.g. `idioty-2`; caused by the review renderer:
+  `TypeError: Cannot read property '200x200' of undefined`). Client-side navigation
+  (site search) opens the same page fine. The fix is to substitute bycard.by (shared
+  backend, the page always opens): `afishaWorkingEventUrl(url)` in
+  `lib/sources/afisha.js` (cached) — applied when an event is added (`lib/webapp.js`),
+  in notifications (`notifyIfDue` in `lib/checker.js`) and in the event position
+  (`checkEventItem`). In the mini app the «Открыть» button leads to bycard.by.
+- **Afisha `events.uid` is city-aware**: `'<slug>@<city>'` (built by `afishaUidForCity`).
+  The same event is cached separately per city.
+- **Server helper endpoint**: `GET /api/event-cities?url=…` (CORS) is used by the mini
+  app to choose an event's cities; the URL host is validated (SSRF protection).
+- Schema lives in `schema.js` (Drizzle `sqliteTable`). After editing the schema run
+  `npm run db:generate` (`drizzle-kit generate`), then `npm run migrate` to apply it.
+  `server.js` also applies migrations at startup.
+- **Venues found by search go through the `venue_queue`**, not through an "inline
+  crawl". Keywords only enqueue venues (`enqueueVenue`); the crawl itself is
+  `runVenueCrawl()` inside `runCheck`, AFTER the position loop (otherwise fresh
+  candidates would wait for the next cycle). `dueAt` is the next crawl time derived
+  from event urgency (`venueIntervalMs`), `cursor` is the continuation point of a long
+  schedule. A single URL is crawled ONCE per pass, and notifications go to every
+  position whose search found it. Do not clamp `dueAt` with `Math.max(now, …)` — that
+  breaks queue priority. The old `venueQueryCache` (in-memory Map) was removed: it
+  produced 1296 "skips" for 85 crawls.
+  **The recipient's city is checked BEFORE sending** (`crawlRecipientWantsCity` in
+  `lib/checker.js`): `venue_queue` has no city, so it is read from `watch_items`
+  (cached per cycle). Without that check a Gomel performance («451 градус по
+  Фаренгейту») went out on a Minsk «Театр» subscription: the city used to be filtered
+  only when the venue was enqueued — by slug, and for venues without a city in the
+  slug the check never fired. The comparison is ONE function, `cityMatchesWatch(watchCity, ev)`
+  in `lib/cities.js` (event city slug → the `/ru/<city>/event/…` URL segment → city
+  label in the venue name; when nothing is known — do not filter). Do not copy
+  `normText(ev.city) !== normText(cityLabel(city))` into new places: the copies
+  diverged exactly that way and left the venue crawl without the check. Skips are
+  counted in `check_log.venue_city_skipped` (not a "loss" and not an error —
+  deliberate filtering).
+- **Identify a venue by its numeric id, not by slug.** The site renames slugs
+  (`332-zasluzhennyj-kollektiv-…` → `332-belorusskij-…-bolshoj-zal`), while the `id`
+  at the start of the slug never changes. `resolveAfishaVenueUrl` looks for the same
+  `id` first and only then by name. If the search for the full name comes back empty
+  (the site may call a hall differently: «(Малая сцена)» vs «(Малый зал)»), retry
+  without the parenthesised hint: searching by the theatre name returns every hall and
+  the right one is recognised by `id`. An equal score for halls of the SAME theatre
+  (same `id`) is not "ambiguity" — repair the link.
+- **The venue on the card comes from that venue's crawl, not from the `events` row.**
+  `events` holds one row per event (`<slug>@<city>`), while a film plays in dozens of
+  halls: `venue` in that row is whatever path wrote it last (`nearSession` from
+  `pages/events` = the nearest session, often another cinema). Both the `known.onSale`
+  path (`checkVenueItem`) and the queue crawl (`runVenueCrawl`) therefore build the
+  card from THEIR venue's data and check `known.venue` via `sameVenueRow`. Compare by
+  NAME, not by numeric id: «Мир» has no id in its slug (`kinoteatr-mir-minsk`), and a
+  "has id → compare" condition disabled the check entirely (prod 10.12.2026: a «Мир»
+  subscription received «Комсомолец»).
+- **A chat that blocked the bot is NOT an error — it is a reason to delete its data.**
+  Telegram answers 403 «Forbidden: bot was blocked by the user» to every send. That
+  used to fail the position and raise `errorItems`: two such chats produced 216
+  "errors" a day (all 356 `item.failed` over 3 days were 403s) and the report went
+  red. A `users.blocked_at` mark was tried first (positions skipped), but 405 positions
+  of three chats stayed in the DB, wrote "skipped due to the block" every cycle, lived
+  in `staleItems` and looked like dead subscriptions. Hence `markChatBlocked()` in
+  `lib/delivery.js` now calls `deleteAllUserData()`. If the person comes back and
+  writes to the bot, `handlers/message.js` recreates them (`insert ... onConflictDoUpdate`)
+  and clears `blockedAt` if it is still there.
+- **`resultsTruncated` is split by source.** `MAX_RESULTS_PER_QUERY` (10) truncates
+  search output, but the price differs: for afisha the found venues go to `venue_queue`
+  with a `dueAt` and are crawled later (`notifyFromAfishaVenues`), while ticketpro/bezkassira
+  have no refill — their tail is lost for real. The report shows ⚠️ only for losses;
+  afisha truncation is ℹ️. Do not confuse the aggregate `resultsTruncated` (old
+  `check_log` rows) with the split columns.
+  **Since 2026-11-22 the tail is not lost at all**: the window SLIDES from cycle to
+  cycle (`rotationWindow` in `lib/search-cache.js`, a per-"source + query" cursor kept
+  in process memory), so `ceil(len/10)` cycles cover the whole output. The window size
+  did NOT grow — the load on the sites is the same. Do NOT reintroduce
+  `slice(0, MAX_RESULTS_PER_QUERY)`: it was the cause of 325–380 unchecked results per
+  day. The `searchWindowRotated` / `searchWindowFull` counters (`check_log`, migration
+  `0018`) show that the rotation really happens.
+- **«🔕 Больше не уведомлять» mutes an EVENT, not a subscription.** The word «театр»
+  covers dozens of performances, so the button under a card writes a `muted_events`
+  row (key = `dedupeKey`, the same unit the anti-duplicate uses:
+  `ev:<title>:<day>`) and never touches `watch_items`. `notifyIfDue` checks `isMuted()`
+  before requesting the event page. The mute applies to the whole chat, not to one
+  position: the event will not arrive even if another subscription of the same chat
+  finds it. The reverse path is the «🔕 Заглушённые события» screen (`muted:list` /
+  `muted:un:<id>` / `muted:clear`), otherwise a muted event could not be restored. The
+  old `mute:<id>` format from already sent messages keeps working (it deactivates the
+  position) — do not break it.
+  **The key must be stable.** The event day used to come only from `startsAt`, which is
+  `null` for afisha schedule events (the date exists only as text), so the key became
+  `ev:<title>:nodate` while the button restored the real day from the card — the mute
+  "did not find" the event and it arrived again. Now the day is computed by ONE
+  function — `notificationKey`/`dayFromDateText` in `lib/menus.js` (`startsAt`,
+  otherwise `dateText` treated as UTC+3); `dedupeKeyFromCard` in
+  `handlers/callback_query.js` uses the same one, with no arithmetic of its own. For
+  debugging (`CHECK_LOG_LEVEL=debug`) the checker writes `mute.hit` and
+  `mute.near-miss` (the event was delivered while the chat has mutes for the same day —
+  a likely key mismatch).
+- **A mute is auto-deleted ONLY after a month without a hit.** `isMuted()` before
+  sending (`notifyIfDue` in `lib/checker.js`) updates `muted_events.last_hit_at` on
+  every interception. `sweepMutedEvents()` in `lib/watch.js` (daily from `runCheck` via
+  `sweepMutedEventsDaily`) deletes a row when `last_hit_at` (older rows: `muted_at`) is
+  older than 30 days (`MUTED_IDLE_DAYS`). A live event that keeps arriving and being
+  muted keeps its row forever. **The event's state on the site (`onSale`, `startsAt`,
+  presence in `events`) does NOT affect deletion** — three such heuristics used to lift
+  a mute before the month was over, the event came back and the person muted it again.
+  Do not bring them back.
+- **Feedback to the owner is stored in the DB, not only in a message.** «✍️ Сообщить
+  об ошибке / пожелание» → `feedbackSession` → `handlers/message.js` writes a
+  `feedback` row (`saveFeedback`) and sends a card to `STATS_CHAT_ID` with an
+  «✏️ Ответить» button (`fb:reply:<id>`). Previously the text just went out as a
+  message with no id — nobody could answer it and the owner had to write to the person
+  directly. `fb:reply:` enables reply mode (`meta.feedbackReplyTo`, not module memory:
+  it survives restarts); the owner's next update is intercepted by
+  `lib/feedback-bridge.js` FIRST in `handlers/message.js` (text/photo/document) and the
+  answer is sent to the author via `sendFeedbackReply`. The owner recognises themselves
+  by `chatId === STATS_CHAT_ID`; in all other chats `fb:*` is ignored. The answer goes
+  to the person from the bot, quoting the question. `deleteAllUserData()` also deletes
+  this chat's `feedback`: "delete everything" includes the correspondence.
+- **«🚪 Отключить бота» means deletion, not unsubscribing.** It lives in the «Помощь»
+  section (`helpKeyboard()`, button `account:disable`), NOT as a separate reply button
+  under the input field: a rare irreversible action must not sit under the thumb.
+  `deleteAllUserData()` in `lib/watch.js` wipes `venue_queue` (the chat's rows AND the
+  rows of its positions — otherwise orphans keep being crawled forever), `watch_items`,
+  `notifications`, `muted_events` and `users`. `events` is NOT touched: it is a shared
+  catalogue of the sites, not user data. Deletion is irreversible, so the chat always
+  has two steps: the button (`account:disable`) → a confirmation with the number of
+  positions → `account:disable:yes`. `:no` returns the normal screen and deletes
+  NOTHING. After deletion we send `remove_keyboard: true` so the buttons do not stay
+  with the person who asked to erase their data. The button text lives in the
+  `DISABLE_BUTTON` constant and is used in the help inline button and as the `/stop`
+  caption; it is no longer sent as a reply button (old messages carrying it are
+  delivered as plain text — `handlers/message.js` still recognises the tap by text).
+- **Server (Droplet): the disk is only 8.7 GB and it FILLED UP to 100%**
+  (`/var/lib/containerd` accumulates old images after deploys; the symptom is
+  `docker cp`/`scp`: `no space left on device`, `gc failed` in the logs). Before
+  working on the server run `df -h /`; if space is short —
   `docker image prune -a -f && docker builder prune -a -f`.
 - `SERVE_STATIC` is off in Docker; `miniapp/` is published to GitHub Pages.
-- **`CHECK_SECRET` обязателен**: при пустом значении `GET /check` отвечает 503
-  (`check_disabled`), а не открывает полный цикл проверки всем желающим.
-- **`GET /health` — не только «процесс жив», но и «опрос идёт»**.
-  `lib/watchdog.js` `healthStatus()` читает `meta.lastCheckAt`: `status: ok|stale|none`,
-  `ageMinutes`, `staleAfterMin` (env `STALE_CHECK_MIN`, дефолт 90 мин — самая
-  длинная пауза 60 мин плюс запас). Порог — только «старый `lastCheckAt`», а НЕ
-  «нет нового цикла»: пока цикл идёт (бывало 280 с), следующий таймер ещё не
-  сработал, и красный статус был бы ложным. `none` (циклов ещё не было) — `ok:true`,
-  иначе Docker healthcheck уронил бы приложение на пустой базе.
-  `stale` → HTTP **503**, это и есть внешний алерт: Docker healthcheck и любой
-  монитор (UptimeRobot и т.п.) увидят не только падение `bot`, но и смерть `cron`.
-- **Внутренний сторож (`lib/watchdog.js`, вызывается из `cron.js` после каждой
-  попытки цикла)**. Шлёт в `STATS_CHAT_ID` «🚨 Опрос билетов не работает», если
-  `runCheck` бросил исключение или `lastCheckAt` старше `STALE_CHECK_MIN`.
-  Дедуп: та же причина — не чаще раза в час (`meta.watchdogState`), выздоровление
-  снимает метку, чтобы следующая поломка сообщилась сразу. Контракт: ни один сбой
-  сторожа не бросает исключение в cron и не ломает цикл.
+- **`CHECK_SECRET` is mandatory**: with an empty value `GET /check` answers 503
+  (`check_disabled`) instead of opening a full check cycle to anyone who asks.
+- **`GET /health` is not only "the process is alive" but "polling is running".**
+  `healthStatus()` in `lib/watchdog.js` reads `meta.lastCheckAt`: `status: ok|stale|none`,
+  `ageMinutes`, `staleAfterMin` (env `STALE_CHECK_MIN`, default 90 min — the longest
+  pause of 60 min plus a margin). The threshold is only "`lastCheckAt` is old", NOT
+  "no new cycle started": while a cycle is running (280 s has happened) the next timer
+  has not fired yet, so a red status would be false. `none` (no cycles yet) is
+  `ok:true`, otherwise the Docker healthcheck would bring the app down on an empty DB.
+  `stale` → HTTP **503** — that is the external alert: the Docker healthcheck and any
+  monitor (UptimeRobot etc.) see not only a dead `bot` but also a dead `cron`.
+- **Internal watchdog (`lib/watchdog.js`, called from `cron.js` after every cycle
+  attempt).** It sends «🚨 Опрос билетов не работает» to `STATS_CHAT_ID` if `runCheck`
+  threw or `lastCheckAt` is older than `STALE_CHECK_MIN`. Dedupe: the same reason at
+  most once an hour (`meta.watchdogState`); recovery clears the mark so the next
+  failure is reported immediately. Contract: no watchdog failure ever throws into cron
+  or breaks the cycle.
 - **Commits**: always in **English** and following **Conventional Commits**
   (`feat:`, `fix:`, `refactor:`, `chore:`, `docs:`, `test:`, `ci:`, etc.), e.g.
   `fix: refresh mini app watch list after delete`. Never write commit messages in
   Russian — project UI/docs are in Russian, but commit messages must be English.
-- **Сверка «запрос → событие» — только `lib/match.js` (`strictTextMatches`).**
-  Старый `textMatchesQuery` (lib/util.js) считал совпадением ЛЮБОЙ токен как
-  ПОДСТРОКУ в склейке «название + площадка + город + слаг», поэтому город в
-  скобках подписки пропускал любое событие этого города: прод 09.12.2026
-  «Цветы для Элджернона (Минск)» → «Еврейское счастье» из другого театра.
-  Новое правило: ВСЕ значимые слова (≥4 симв., иначе ≥2) по границам слов со
-  стеммингом и транслитом, **город — фильтр, а не доказательство**, скобки
-  отбрасываются только как подсказка города (`(Малая сцена)` — обязательные
-  слова). Правила закреплены таблицей из 39 кейсов в `smoke.mjs` — не «упрощай»
-  их обратно в подстроку. Файл копируется в DO Functions скриптом
-  `experiments/do-functions-egress/lib/build.cmd` (забыть — фикс не доедет).
-- **Добор (`refillStaleEvents`) берёт получателей ПО ПРОИСХОЖДЕНИЮ.** Позиция-
-  событие сверяется по слагу ссылки (`eventSlug`, хосты у одного события разные),
-  ключевик/площадка — тем же строгим матчером, а ветка «чат уже получал событие»
-  использует `notifications.watch_item_id` (миграция `0026`). Брать «любую
-  позицию чата» нельзя: 09.12.2026 это прислало чужое событие по новой дате.
+- **«Query → event» matching lives only in `lib/match.js` (`strictTextMatches`).**
+  The old `textMatchesQuery` (`lib/util.js`) treated ANY token as a SUBSTRING of
+  "title + venue + city + slug", so a city in parentheses let any event of that city
+  through: prod 09.12.2026 «Цветы для Элджернона (Минск)» → «Еврейское счастье» from
+  another theatre. The new rule: ALL significant words (≥4 chars, otherwise ≥2) matched
+  on word boundaries with stemming and transliteration, **the city is a filter, not
+  evidence**, parentheses are dropped only as a city hint (`(Малая сцена)` — mandatory
+  words). The rules are locked by a 39-case table in `smoke.mjs` — do not "simplify"
+  them back to a substring. The file is copied into DO Functions by
+  `experiments/do-functions-egress/lib/build.cmd` (forget it and the fix never ships).
+- **Refill (`refillStaleEvents`) picks recipients BY PROVENANCE.** An event position is
+  matched by the link slug (`eventSlug`, hosts differ for the same event), keyword and
+  venue by the same strict matcher, and the "chat already received this event" branch
+  uses `notifications.watch_item_id` (migration `0026`). Taking "any position of the
+  chat" is forbidden: on 09.12.2026 that delivered a foreign event under a new date.
 
 ## Polling budget (do not undo)
-`DETAIL_BUDGET` (180, обычных 90) is split: half is reserved for venues (`VENUE_BUDGET_RESERVE`),
-the rest is the "plain pool" shared by watch items. Three rules keep it fair —
-each was added after production showed starved subscriptions:
+`DETAIL_BUDGET` (180, of which 90 plain) is split: half is reserved for venues
+(`VENUE_BUDGET_RESERVE`), the rest is the "plain pool" shared by watch items.
+Seven rules keep it fair — each was added after production showed starved
+subscriptions:
 
 1. **Spend after deciding, not before.** In `checkQueryItem` the `budget.trySpend(1, …)`
    call must stay **below** the "is this event fresh?" check (`freshEventUids` in
@@ -266,7 +273,7 @@ deliberately separate: they are fixed by different settings.
    no site request was needed — the debt is **false** (`defer_reason = 'free'`) and
    is cleared by `resetWatchItemDebt`. Production 05.12.2026: 25 positions in 9
    chats reached debt 177 with `detail_denied = 0` and `hot_denied = 0`, which
-   raised "Подписки проверяются слишком редко" alerts and prompted "raise the
+   raised the «Подписки проверяются слишком редко» alert and prompted "raise the
    budget" advice for a budget nobody was exhausting. `starvedChats`,
    `collectDiagnostics` and the daily report skip `defer_reason = 'free'`.
 
@@ -310,17 +317,19 @@ deliberately separate: they are fixed by different settings.
 
 ## Ask before irreversible actions
 
-**Never commit, push, or touch the production server without explicit permission.**Before each of these, ask the user in chat and wait for a clear "yes":
+**Never commit, push, or touch the production server without explicit permission.**
+Before each of these, ask the user in chat and wait for a clear "yes":
 
 - `git commit` / `git add` + commit — even if the work is finished and tests pass;
 - `git push` to any remote/branch (default target is `main`);
 - any command on the Droplet/server (`ssh`, `docker …`, `docker compose up`,
-  deploy, `npm run migrate` in prod, reading or editing files there).
+  `npm run migrate` in prod, reading or editing files there).
 
-A prior "go ahead" covers **only that one action**. Permission obtained for a
-commit does not extend to a push, and permission for a push does not extend to
-deploying. If the permission is not explicit — **stop and ask; do not do it**.
-Read-only local commands (`npm test`, `grep`, reading files) do not need this.
+A prior "go ahead" covers **only that one action**: permission for a commit does not
+extend to a push, and permission for a push does not extend to manual server commands.
+A CI/CD deploy triggered by a permitted push **is** covered by that push permission
+(see «Run / deploy») — never ask for it separately. Read-only local commands
+(`npm test`, `grep`, reading files) do not need permission.
 
 ## Who we may write to (hard rule)
 
@@ -328,12 +337,11 @@ Read-only local commands (`npm test`, `grep`, reading files) do not need this.
 message to an end user / any other chat requires the owner's **explicit
 permission, obtained for that specific message**. This applies to:
 
-- the AI daily report prompt (`lib/ai-report.js`, `SYSTEM_PROMPT`) — it must
-  never advise "предупредить пользователя / напиши в чат"; recommendations are
-  technical only, and anything user-facing is marked «решение владельца»;
+- the AI daily report prompt (`lib/ai-report.js`, `SYSTEM_PROMPT`) — it must never
+  advise warning the user or writing into their chat; recommendations are technical
+  only, and anything user-facing is marked as the owner's decision;
 - the starvation watchdog (`lib/starve-watchdog.js`) — its alert goes to
-  `STATS_CHAT_ID` only and its "what to do" text must not suggest mass
-  messaging;
+  `STATS_CHAT_ID` only and its "what to do" text must not suggest mass messaging;
 - any new broadcast, warning or notification feature.
 
 If the task implies writing to users, **stop and ask the owner first.**
@@ -341,12 +349,19 @@ If the task implies writing to users, **stop and ask the owner first.**
 ## Run / deploy
 
 - Dev: `npm install`, set `BOT_TOKEN`, `npm run migrate`, `npm start`.
-- Prod (Droplet): `docker compose up -d --build` — bots start `bot` (webhook) and
-  `cron` (check loop); `web` (Caddy) gives HTTPS. See `docs/DEPLOY_DROPLET.md` and
-  `docs/SERVER_GUIDE.md` (also covers release broadcasts via `scripts/send-release.mjs` + `messages/`).
-- Auto-deploy: GitHub Actions `.github/workflows/deploy.yml` → builds image → `docker save` → scp to
-  droplet → `docker load` → `docker compose up -d` (no git on server). Secrets: `DROPLET_HOST`,
-  `DROPLET_USER`, `DROPLET_PASSWORD`. Path to project is hardcoded (`/opt/tickets-bot`).
+- **A push to `main` IS the deploy.** Workflow `Deploy to Droplet`
+  (`.github/workflows/deploy.yml`, `on: push: branches: [main]`) builds the image,
+  ships it to the Droplet and runs `docker compose up -d` by itself. **There is no
+  separate deploy command** — never suggest "deploying" and never ask about the deploy
+  after a push: it is already running (check `gh run list`, workflow `Deploy`).
+- Manual path (only when CI is broken): `docker compose up -d --build` on the server
+  brings up `bot` (webhook) and `cron` (checks); `web` (Caddy) serves HTTPS. See
+  `docs/DEPLOY_DROPLET.md` and `docs/SERVER_GUIDE.md` (release broadcasts via
+  `scripts/send-release.mjs` + `messages/` are described there too). This is a
+  production-server command — it needs the owner's separate permission.
+- CI/CD details: GitHub Actions → build image → `docker save` → scp to the droplet →
+  `docker load` → `docker compose up -d` (no git on the server). Secrets: `DROPLET_HOST`,
+  `DROPLET_USER`, `DROPLET_PASSWORD`. The project path is hardcoded (`/opt/tickets-bot`).
 - Tests: `npm test` (= `npm run smoke`) validates the DB layer (Drizzle + SQLite) against a real DB.
   `npm run test:ai` covers the AI report (`scripts/test-ai-report.mjs`, no key needed).
 
@@ -367,12 +382,3 @@ analysis of the day's numbers right after the regular stats message.
   `escapeHtml()` from `lib/util.js` — the model writes markdown/emoji freely.
 - The request has its own `AbortSignal.timeout(AI_TIMEOUT_MS)`; a hung call
   blocked a check cycle once (`api.js` bug), don't repeat it.
-
-
-## History
-
-Previously the project targeted Telegram Serverless (`tgcloud`), which required a
-custom module resolver (`loader/`) and a local `sdk` re-implementing the platform's
-bare-import surface. Since Serverless isn't available, all of that abstraction was
-removed. The bot now runs as ordinary Node with relative imports. Keep it that way —
-do not reintroduce `sdk`/`loader`/bare imports.
