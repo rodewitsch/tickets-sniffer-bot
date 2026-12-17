@@ -181,10 +181,10 @@ export default async function (message) {
     const userTag = username ? `@${username}` : '';
     try {
       const row = await saveFeedback({ chatId, authorName: name, authorUsername: username, text });
-      const header = `#обращение ✍️ <b>Обращение #${row.id}</b>\nОт: ${escapeHtml(name)} ${userTag ? escapeHtml(userTag) : ''} (id=${chatId})\n\n`;
+      const header = `✍️ <b>Обращение #${row.id}</b>\nОт: ${escapeHtml(name)} ${userTag ? escapeHtml(userTag) : ''} (id=${chatId})\n\n`;
       const sent = await api.sendMessage({
         chat_id: STATS_CHAT_ID,
-        text: header + escapeHtml(text.slice(0, 3000)),
+        text: header + escapeHtml(text.slice(0, 3000)) + '\n\n#обращение',
         parse_mode: 'HTML',
         reply_markup: feedbackReplyKeyboard(row.id),
       });
