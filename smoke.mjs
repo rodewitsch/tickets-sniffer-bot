@@ -456,6 +456,21 @@ async function main() {
     assert.ok(!stuckTitles.includes('залипший-блок'), 'blocked chat positions are not reported as stuck');
     assert.ok(stuckTitles.includes('залипший-живой'), 'genuinely stuck position is still reported');
 
+    // Позиция, обработанная без списания бюджета (defer_reason = 'free'),
+    // НЕ «залипла»: её реально проверяли, просто last_checked_at не двигается.
+    // До 18.12.2026 resetWatchItemDebt писал NULL, фильтр не срабатывал, и в
+    // отчёте висело 51 из 121 «залипших» (прод: «Солодуха — ни разу»).
+    const { resetWatchItemDebt } = await import('./lib/watch.js');
+    const freeItem = (await listWatchItems(freshChat))[0];
+    await resetWatchItemDebt(freeItem.id);
+    const freeRow = await db.select().from(watchItems).where(eq(watchItems.id, freeItem.id)).get();
+    assert.equal(freeRow.deferReason, 'free', 'resetWatchItemDebt records defer_reason=free');
+    const statsFree = await collectStats();
+    assert.ok(
+      !statsFree.checks.health.stuckItems.some((s) => s.title === 'залипший-живой'),
+      'a position checked without spending budget is not reported as stuck',
+    );
+
     // Долг у заблокированного чата не имеет смысла: позицию не проверяют, значит
     // «отработать» его она не может. Остатки сбрасываются (в проде три позиции
     // висели с deferStreak 1 и разбор советовал поднять им приоритет).
@@ -761,7 +776,7 @@ async function main() {
       health: {
         cycles: 10, avgMs: 90000, medianMs: 28000, maxMs: 424000, slowCycles: 5,
         failed: 0, prevFailed: 2, venueSkipped: 713, prevVenueSkipped: 1296,
-        venueTried: 297, venueFailed: 40, venueFailedNow: 4, venueRenamed: 2,
+        venueTried: 297, venueFailed: 40, venueFailedNow: 4, venueFailedPeak: 13, venueRenamed: 2,
         crawlPct: 1, crawlTruncated: 5, budgetPct: 35, lastAgeMin: 1,
       },
       budget: { cycles: 0 },
@@ -775,6 +790,7 @@ async function main() {
   // Счётчик битых — снимок «сейчас», а не сумма событий за сутки: одна мёртвая
   // запись, переопрашиваемая каждые 1–12 ч, давала «40» при четырёх реальных.
   assert.ok(healthy.includes('битых площадок сейчас: 4'), 'broken count is a snapshot, not a daily sum');
+  assert.ok(healthy.includes('максимум за сутки 13'), 'daily peak shown separately from the current snapshot');
   assert.ok(healthy.includes('попыток за сутки 40'), 'attempt count kept as secondary info');
   assert.ok(healthy.includes('исправлено переименованных площадок: 2'), 'renamed venues reported');
 
@@ -792,6 +808,24 @@ async function main() {
   // Без циклов блок не печатается (свежая БД / первый запуск).
   const empty = formatReport({ ...healthBase, checks: { ...healthBase.checks, health: { cycles: 0 } } });
   assert.ok(!empty.includes('🩺'), 'health block hidden without cycles');
+
+  // Ошибки за окно отчёта из check_log.error_samples: переживают сброс
+  // failCount успехом, поэтому «6 ошибок за сутки» больше не остаются без
+  // объяснения (18.12.2026 errorBreakdown был пуст при 6 ошибках).
+  {
+    const { collectDiagnostics, reportPeriodEndSec } = await import('./lib/stats.js');
+    const end = reportPeriodEndSec();
+    await db.insert(checkLog).values({
+      startedAt: end - 3600,
+      failed: 2,
+      errorItems: 2,
+      errorSamples: JSON.stringify([{ phase: 'notify', error: "can't parse entities", count: 2 }]),
+    }).run();
+    const diag = await collectDiagnostics();
+    const phaseTop = diag.problems.errorBreakdown.todayByPhase[0];
+    assert.equal(phaseTop && phaseTop.key, 'notify', 'window error samples survive a successful check');
+    assert.equal(phaseTop && phaseTop.count, 2, 'window error sample counts are summed');
+  }
 
   // SSRF-guard (CodeQL js/request-forgery): httpGet/httpJson ходят только на
   // хосты источников, всё остальное — отказ ДО сетевого запроса.

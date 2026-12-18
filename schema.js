@@ -277,8 +277,9 @@ export const checkLog = sqliteTable(
     // сколько раз окно сдвинулось и сколько запросов за цикл прошло выдачу целиком.
     searchWindowRotated: integer('search_window_rotated').default(0),
     searchWindowFull: integer('search_window_full').default(0),
-    // События, не перечитывавшиеся, т.к. не в продаже и стартуют позже горизонта
-    // предпродажи (см. RECHECK_PRESALE_HORIZON_DAYS).
+    // Плановые перечитывания дальних предпродажных событий (не в продаже, старт
+    // дальше RECHECK_PRESALE_HORIZON_DAYS — интервал раз в сутки). Имя колонки
+    // историческое: это НЕ пропуск, а фактические проверки (см. refillStaleEvents).
     presaleSkipped: integer('presale_skipped').default(0),
     // Отказы в бюджете из-за лимита НА ЧАТ (а не общего исчерпания цикла).
     perChatDenied: integer('per_chat_denied').default(0),
@@ -313,6 +314,11 @@ export const checkLog = sqliteTable(
     // (проверка названия/слайда/URL). Отличает «нечего доставлять» от «всё отправили»:
     // рост счётчика = фильтр слишком строгий, ноль при падении уведомлений — наоборот.
     refillUnrelatedSkipped: integer('refill_unrelated_skipped').default(0),
+    // Ошибки позиций ЗА ЦИКЛ: JSON [{ phase, error, count }] (lib/budget.js →
+    // record.errorSample). failStreak/failCount/failPhase в watch_items
+    // обнуляются первым же успехом, поэтому разовые сбои («6 ошибок за сутки»)
+    // без этой колонки не видны ни в отчёте, ни в AI-разборе.
+    errorSamples: text('error_samples'),
   },
   (t) => [
     index('idx_check_log_started').on(t.startedAt),
