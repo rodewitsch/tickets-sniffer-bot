@@ -293,6 +293,21 @@ async function main() {
     }
   }
 
+  // Квота чата — ЖИВАЯ: чекер меняет её через quotaMap по ходу цикла
+  // (откладывание +1, провал −1), и кошелёк обязан это видеть. С `new Map()`
+  // копией правки не доходили до кошелька (прод 23.12.2026).
+  {
+    const { budgetTracker } = await import('./lib/budget.js');
+    const quotaMap = new Map([[900100, 2]]);
+    const wallet = budgetTracker(Infinity, { perChat: quotaMap, countStats: false });
+    assert.equal(wallet.leftFor(900100), 2, 'chat wallet starts from the planned quota');
+    wallet.spend(1, 900100);
+    wallet.spend(1, 900100);
+    assert.equal(wallet.leftFor(900100), 0, 'chat quota is spent');
+    quotaMap.set(900100, 3);
+    assert.equal(wallet.leftFor(900100), 1, 'chat wallet sees live quotaMap changes');
+  }
+
   // РЕЗЕРВ НОВИЧКАМ (правило 6 в AGENTS.md). Прод 05.12.2026: `detail_denied = 0`
   // за 3622 цикла, а у ~70 позиций долг 210+ — все они с `last_checked_at IS NULL`
   // и ни разу не проверялись, потому что квоту чата забирали СОСЕДИ. Без этого
@@ -776,7 +791,7 @@ async function main() {
       health: {
         cycles: 10, avgMs: 90000, medianMs: 28000, maxMs: 424000, slowCycles: 5,
         failed: 0, prevFailed: 2, venueSkipped: 713, prevVenueSkipped: 1296,
-        venueTried: 297, venueFailed: 40, venueFailedNow: 4, venueFailedPeak: 13, venueRenamed: 2,
+        venueTried: 297, prevVenueTried: 1296, venueFailed: 40, venueFailedNow: 4, venueFailedPeak: 13, venueRenamed: 2,
         crawlPct: 1, crawlTruncated: 5, budgetPct: 35, lastAgeMin: 1,
       },
       budget: { cycles: 0 },
@@ -786,7 +801,7 @@ async function main() {
   assert.ok(healthy.includes('🩺 <b>Здоровье</b>'), 'health block rendered');
   assert.ok(healthy.includes('Ошибки позиций ✅ — 0 за сутки (было 2)'), 'errors compared with yesterday');
   assert.ok(healthy.includes('медиана 28 с'), 'cycle time uses median, not outlier-heavy average');
-  assert.ok(healthy.includes('297 обходов (было 1296 — стало лучше)'), 'crawl trend shown');
+  assert.ok(healthy.includes('297 обходов (было 1296)'), 'crawl trend shown');
   // Счётчик битых — снимок «сейчас», а не сумма событий за сутки: одна мёртвая
   // запись, переопрашиваемая каждые 1–12 ч, давала «40» при четырёх реальных.
   assert.ok(healthy.includes('битых площадок сейчас: 4'), 'broken count is a snapshot, not a daily sum');
