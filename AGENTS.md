@@ -125,6 +125,16 @@ Compose (`bot`, `cron`, `web`/Caddy).
   NAME, not by numeric id: «Мир» has no id in its slug (`kinoteatr-mir-minsk`), and a
   "has id → compare" condition disabled the check entirely (prod 10.12.2026: a «Мир»
   subscription received «Комсомолец»).
+  The same rule holds in the stale-event refill (`refillStaleEvents`): it re-reads the
+  event WITHOUT a venue preference (`preferredVenueId` is not passed), so the card is
+  the first schedule object's cinema. A venue position therefore gets the card only
+  when `venueRecipientMatches` (name via `sameVenueRow`) says the venue is its own —
+  prod 28.12.2026 the «Мир» subscription received «Билли и мир магии» with the
+  АртКинотеатр ТЦ Европа dates, time and price. The in-memory extra-dates cache is
+  keyed `uid|venue` for the same reason: the afisha `uid` is `<slug>@<city>`, shared by
+  every cinema of the city. `sameVenueRow` strips the generic words with Unicode
+  boundaries (`(?<![\p{L}\p{N}])…(?![\p{L}\p{N}])`): JS `\b` is ASCII-only, so
+  `\bкинотеатр\b` never matched Cyrillic and «Кинотеатр Мир» ≠ «Мир».
 - **A chat that blocked the bot is NOT an error — it is a reason to delete its data.**
   Telegram answers 403 «Forbidden: bot was blocked by the user» to every send. That
   used to fail the position and raise `errorItems`: two such chats produced 216
