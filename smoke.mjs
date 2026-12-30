@@ -54,7 +54,7 @@ async function main() {
   for (const col of [
     'city_checks', 'city_probes_max', 'venue_quota_hit',
     'venue_crawl_time_truncated', 'venue_crawl_budget_truncated', 'venue_crawl_deferred',
-    'refill_source_skipped',
+    'refill_source_skipped', 'venue_queue_dropped',
   ]) {
     assert.ok(cols.includes(col), `check_log has ${col} after migrations`);
   }
@@ -67,6 +67,8 @@ async function main() {
   assert.ok(uniq, 'venue_queue has uidx_venue_queue_item_slug');
   assert.equal(uniq.unique, 1, 'uidx_venue_queue_item_slug is UNIQUE');
   assert.ok(vqIdx.some((i) => i.name === 'idx_venue_queue_due'), 'venue_queue has due_at index');
+  const vqCols = sqlite.prepare('PRAGMA table_info(venue_queue)').all().map((c) => c.name);
+  assert.ok(vqCols.includes('fail_count'), 'venue_queue has fail_count after migrations');
 
   // users: insert + onConflictDoUpdate
   await db.insert(users).values({ chatId: 1, username: 'a', firstName: 'A' })

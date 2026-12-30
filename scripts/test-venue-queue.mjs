@@ -116,6 +116,34 @@ ok(dupRows.every((r) => r.failing), 'failVenueGroup marked every row of the url'
 ok(dupRows.every((r) => r.dueAt > now() + 3000), 'failVenueGroup deferred every row');
 ok((await q.failingVenueCount()) >= 2, 'failingVenueCount still counts distinct urls only');
 
+// 8c. Битые записи НЕ добираются заранее (upcomingVenues): иначе мёртвая
+//     площадка опрашивалась бы каждый цикл, а не раз в backoff (прод: 5 умерших
+//     площадок = 389 сбоев за сутки).
+const upcomingAfterFail = await q.upcomingVenues(100);
+ok(!upcomingAfterFail.some((r) => r.url === dupUrl), 'upcomingVenues skips failing rows');
+
+// 8d. Backoff реально растёт 1 ч → 3 ч → 12 ч по failCount (раньше всегда был 1 ч).
+await q.failVenueGroup(dupUrl);
+let dupNow = (await db.select().from((await import('../schema.js')).venueQueue).all()).filter((r) => r.url === dupUrl);
+ok(dupNow.every((r) => r.dueAt - now() > 2 * 3600 && r.dueAt - now() < 4 * 3600), 'second consecutive failure backs off ~3h');
+await q.failVenueGroup(dupUrl);
+dupNow = (await db.select().from((await import('../schema.js')).venueQueue).all()).filter((r) => r.url === dupUrl);
+ok(dupNow.every((r) => r.dueAt - now() > 11 * 3600), 'third consecutive failure backs off ~12h');
+ok(dupNow.length === 2, 'non-404 failures never drop the row');
+
+// 8e. Подтверждённый 404 («Model not found»): после трёх подряд таких сбоев
+//     строки площадки удаляются, счётчик удалённых возвращается вызывающему.
+const goneUrl = 'https://bycard.by/afisha/minsk/venues/gone-venue';
+await q.enqueueVenue({ watchItemId: item.id, chatId: 1, venue: { uid: 'gone', url: goneUrl, name: 'gone' }, dueAt: now() });
+await q.enqueueVenue({ watchItemId: dupItem.id, chatId: 777, venue: { uid: 'gone', url: goneUrl, name: 'gone' }, dueAt: now() });
+const gone1 = await q.failVenueGroup(goneUrl, { notFound: true });
+const gone2 = await q.failVenueGroup(goneUrl, { notFound: true });
+ok(!gone1.dropped && !gone2.dropped, '404 drops only after the configured attempts');
+ok(gone1.attempts === 1 && gone2.attempts === 2, '404 failure increments failCount');
+const gone3 = await q.failVenueGroup(goneUrl, { notFound: true });
+const goneLeft = (await db.select().from((await import('../schema.js')).venueQueue).all()).filter((r) => r.url === goneUrl);
+ok(gone3.dropped === true && gone3.rows === 2 && goneLeft.length === 0, 'third 404 drops every row of the url');
+
 // 9. РЕГРЕССИЯ: переименование площадки на сайте. Старый slug отдаёт 404, поиск
 //    находит новый. Раньше запись оставалась «битой» навсегда, а новый slug
 //    заводил ВТОРУЮ строку — мёртвая продолжала опрашиваться и накручивать

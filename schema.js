@@ -249,6 +249,9 @@ export const checkLog = sqliteTable(
     venueCitySkipped: integer('venue_city_skipped').default(0),
     // Снимок: сколько РАЗНЫХ площадок битые прямо сейчас (не сумма за сутки).
     venueQueueFailingNow: integer('venue_queue_failing_now').default(0),
+    // Сколько записей очереди площадок удалено как мёртвые (переименованный
+    // дубль или площадка, стабильно отвечающая 404 «Model not found»).
+    venueQueueDropped: integer('venue_queue_dropped').default(0),
     // Сколько раз в поиске нашлось >= MAX_VENUE_RESULTS_PER_QUERY площадок.
     venueQuotaHit: integer('venue_quota_hit').default(0),
     // Обход площадок прерван: всего / по времени / из-за бюджета; сколько отложено.
@@ -358,6 +361,9 @@ export const venueQueue = sqliteTable(
     title: text('title'),
     // Ссылка вела на 404/не открывалась — повторим позже, но с backoff.
     failing: integer('failing', { mode: 'boolean' }).default(false),
+    // Сколько подряд неудачных обходов (сбрасывается успехом). По нему растёт
+    // backoff 1 ч → 3 ч → 12 ч и решается, когда площадка признана мёртвой.
+    failCount: integer('fail_count').default(0),
     cursor: integer('cursor').default(0),
     // С какого момента площадку можно обходить (unix-секунды).
     dueAt: integer('due_at').notNull().default(0),
